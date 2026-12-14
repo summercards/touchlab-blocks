@@ -1,0 +1,7 @@
+/work/
+*.blend[0-9]*
+*.zip
+*.log
+__pycache__/
+.env*
+0?_Blocks_*.mp4
