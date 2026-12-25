@@ -1,0 +1,90 @@
+{
+  "source": "d5eaf226f63ff56452beaf7e3f13c3130a4c93fabbcb17c45ed8e527973ab278",
+  "clips": [
+    {
+      "clip": "01-红莓露-碗内三动作.mp4",
+      "liquid": "红莓露",
+      "frames": 429,
+      "duration": 17.875
+    },
+    {
+      "clip": "02-柠檬胶-碗内三动作.mp4",
+      "liquid": "柠檬胶",
+      "frames": 429,
+      "duration": 17.875
+    },
+    {
+      "clip": "03-蓝湖胶-碗内三动作.mp4",
+      "liquid": "蓝湖胶",
+      "frames": 429,
+      "duration": 17.875
+    },
+    {
+      "clip": "04-紫葡萄-碗内三动作.mp4",
+      "liquid": "紫葡萄",
+      "frames": 429,
+      "duration": 17.875
+    },
+    {
+      "clip": "05-牛奶-碗内三动作.mp4",
+      "liquid": "牛奶",
+      "frames": 429,
+      "duration": 17.875
+    },
+    {
+      "clip": "06-蜂蜜-碗内三动作.mp4",
+      "liquid": "蜂蜜",
+      "frames": 429,
+      "duration": 17.875
+    }
+  ],
+  "full": {
+    "file": "TouchLab-1.9-v19-Bowl.mp4",
+    "frames": 2574,
+    "duration": 107.25,
+    "chapters": [
+      {
+        "start_time": "0.000000",
+        "end_time": "17.875000",
+        "tags": {
+          "title": "红莓露  搅动 · 捞水 · 倒到球上"
+        }
+      },
+      {
+        "start_time": "17.875000",
+        "end_time": "35.750000",
+        "tags": {
+          "title": "柠檬胶  搅动 · 捞水 · 倒到球上"
+        }
+      },
+      {
+        "start_time": "35.750000",
+        "end_time": "53.625000",
+        "tags": {
+          "title": "蓝湖胶  搅动 · 捞水 · 倒到球上"
+        }
+      },
+      {
+        "start_time": "53.625000",
+        "end_time": "71.500000",
+        "tags": {
+          "title": "紫葡萄  搅动 · 捞水 · 倒到球上"
+        }
+      },
+      {
+        "start_time": "71.500000",
+        "end_time": "89.375000",
+        "tags": {
+          "title": "牛奶  搅动 · 捞水 · 倒到球上"
+        }
+      },
+      {
+        "start_time": "89.375000",
+        "end_time": "107.250000",
+        "tags": {
+          "title": "蜂蜜  搅动 · 捞水 · 倒到球上"
+        }
+      }
+    ]
+  }
+}

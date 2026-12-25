@@ -1,0 +1,350 @@
+{
+ "source_sha": "d5eaf226f63ff56452beaf7e3f13c3130a4c93fabbcb17c45ed8e527973ab278",
+ "source_version": [
+  1,
+  9,
+  19
+ ],
+ "liquids": {
+  "红莓露": {
+   "k0": {
+    "n": 10,
+    "max_error": 0.0010000000360896877,
+    "max_h": 45.34,
+    "surface": 587238.7,
+    "basin_peak": 0.0,
+    "basin_in": 0.0,
+    "basin_out": 0.0,
+    "pour_out": 0.0,
+    "pour_left": 0.0,
+    "film": 587238.7,
+    "wrap": 0.0,
+    "touch": 0,
+    "pick": 32.76
+   },
+   "k1": {
+    "n": 15,
+    "max_error": 0.0010000000102081685,
+    "max_h": 41.41,
+    "surface": 587238.7,
+    "basin_peak": 12509.1,
+    "basin_in": 12509.1,
+    "basin_out": 12508.0,
+    "pour_out": 0.0,
+    "pour_left": 0.0,
+    "film": 587238.7,
+    "wrap": 0.0,
+    "touch": 0,
+    "pick": 194.59
+   },
+   "k2": {
+    "n": 10,
+    "max_error": 0.005000000004656613,
+    "max_h": 103.6,
+    "surface": 76037.6,
+    "basin_peak": 0.0,
+    "basin_in": 0.0,
+    "basin_out": 0.0,
+    "pour_out": 152778.4,
+    "pour_left": 447221.7,
+    "film": 50756.2,
+    "wrap": 25281.3,
+    "touch": 0,
+    "pick": 0.0
+   }
+  },
+  "柠檬胶": {
+   "k0": {
+    "n": 11,
+    "max_error": 0.0010000000216532356,
+    "max_h": 49.62,
+    "surface": 600000.0,
+    "basin_peak": 0.0,
+    "basin_in": 0.0,
+    "basin_out": 0.0,
+    "pour_out": 0.0,
+    "pour_left": 0.0,
+    "film": 600000.0,
+    "wrap": 0.0,
+    "touch": 0,
+    "pick": 71.52
+   },
+   "k1": {
+    "n": 16,
+    "max_error": 0.0010000000088439265,
+    "max_h": 41.41,
+    "surface": 600000.0,
+    "basin_peak": 16664.0,
+    "basin_in": 16664.0,
+    "basin_out": 16664.0,
+    "pour_out": 0.0,
+    "pour_left": 0.0,
+    "film": 600000.0,
+    "wrap": 0.0,
+    "touch": 0,
+    "pick": 1018.83
+   },
+   "k2": {
+    "n": 11,
+    "max_error": 0.0040000000153668225,
+    "max_h": 109.27,
+    "surface": 82167.0,
+    "basin_peak": 0.0,
+    "basin_in": 0.0,
+    "basin_out": 0.0,
+    "pour_out": 133857.9,
+    "pour_left": 466142.1,
+    "film": 49018.9,
+    "wrap": 33148.0,
+    "touch": 0,
+    "pick": 0.0
+   }
+  },
+  "蓝湖胶": {
+   "k0": {
+    "n": 11,
+    "max_error": 0.001000000026543546,
+    "max_h": 54.09,
+    "surface": 600000.0,
+    "basin_peak": 0.0,
+    "basin_in": 0.0,
+    "basin_out": 0.0,
+    "pour_out": 0.0,
+    "pour_left": 0.0,
+    "film": 600000.0,
+    "wrap": 0.0,
+    "touch": 0,
+    "pick": 199.8
+   },
+   "k1": {
+    "n": 16,
+    "max_error": 0.0010000000100092166,
+    "max_h": 41.41,
+    "surface": 600000.0,
+    "basin_peak": 20790.5,
+    "basin_in": 20790.5,
+    "basin_out": 20790.5,
+    "pour_out": 0.0,
+    "pour_left": 0.0,
+    "film": 600000.0,
+    "wrap": 0.0,
+    "touch": 0,
+    "pick": 2066.01
+   },
+   "k2": {
+    "n": 11,
+    "max_error": 0.005000000004656613,
+    "max_h": 112.41,
+    "surface": 81283.1,
+    "basin_peak": 0.0,
+    "basin_in": 0.0,
+    "basin_out": 0.0,
+    "pour_out": 98798.2,
+    "pour_left": 501201.8,
+    "film": 49477.5,
+    "wrap": 31805.6,
+    "touch": 0,
+    "pick": 0.0
+   }
+  },
+  "紫葡萄": {
+   "k0": {
+    "n": 11,
+    "max_error": 0.0009999999906824542,
+    "max_h": 60.29,
+    "surface": 600000.0,
+    "basin_peak": 0.0,
+    "basin_in": 0.0,
+    "basin_out": 0.0,
+    "pour_out": 0.0,
+    "pour_left": 0.0,
+    "film": 600000.0,
+    "wrap": 0.0,
+    "touch": 0,
+    "pick": 247.94
+   },
+   "k1": {
+    "n": 16,
+    "max_error": 0.0010000000274850152,
+    "max_h": 41.41,
+    "surface": 600000.0,
+    "basin_peak": 24848.3,
+    "basin_in": 24848.3,
+    "basin_out": 24845.8,
+    "pour_out": 0.0,
+    "pour_left": 0.0,
+    "film": 600000.0,
+    "wrap": 0.0,
+    "touch": 0,
+    "pick": 4100.73
+   },
+   "k2": {
+    "n": 11,
+    "max_error": 0.005000000004656613,
+    "max_h": 74.88,
+    "surface": 64537.3,
+    "basin_peak": 0.0,
+    "basin_in": 0.0,
+    "basin_out": 0.0,
+    "pour_out": 77006.7,
+    "pour_left": 522993.3,
+    "film": 41567.3,
+    "wrap": 22970.0,
+    "touch": 0,
+    "pick": 0.0
+   }
+  },
+  "牛奶": {
+   "k0": {
+    "n": 11,
+    "max_error": 0.000999999974567345,
+    "max_h": 73.24,
+    "surface": 600000.0,
+    "basin_peak": 0.0,
+    "basin_in": 0.0,
+    "basin_out": 0.0,
+    "pour_out": 0.0,
+    "pour_left": 0.0,
+    "film": 600000.0,
+    "wrap": 0.0,
+    "touch": 0,
+    "pick": 415.48
+   },
+   "k1": {
+    "n": 16,
+    "max_error": 2.6112445539183682e-11,
+    "max_h": 41.41,
+    "surface": 600000.0,
+    "basin_peak": 28431.4,
+    "basin_in": 28431.4,
+    "basin_out": 28431.4,
+    "pour_out": 0.0,
+    "pour_left": 0.0,
+    "film": 600000.0,
+    "wrap": 0.0,
+    "touch": 0,
+    "pick": 5670.43
+   },
+   "k2": {
+    "n": 11,
+    "max_error": 0.005000000004656613,
+    "max_h": 56.41,
+    "surface": 51985.5,
+    "basin_peak": 0.0,
+    "basin_in": 0.0,
+    "basin_out": 0.0,
+    "pour_out": 59387.8,
+    "pour_left": 540612.2,
+    "film": 33909.1,
+    "wrap": 18076.4,
+    "touch": 0,
+    "pick": 0.0
+   }
+  },
+  "蜂蜜": {
+   "k0": {
+    "n": 11,
+    "max_error": 0.0010000000256695785,
+    "max_h": 81.04,
+    "surface": 600000.0,
+    "basin_peak": 0.0,
+    "basin_in": 0.0,
+    "basin_out": 0.0,
+    "pour_out": 0.0,
+    "pour_left": 0.0,
+    "film": 600000.0,
+    "wrap": 0.0,
+    "touch": 0,
+    "pick": 2682.92
+   },
+   "k1": {
+    "n": 16,
+    "max_error": 0.0010000000083891791,
+    "max_h": 41.41,
+    "surface": 600000.0,
+    "basin_peak": 31037.8,
+    "basin_in": 31037.8,
+    "basin_out": 31037.8,
+    "pour_out": 0.0,
+    "pour_left": 0.0,
+    "film": 600000.0,
+    "wrap": 0.0,
+    "touch": 0,
+    "pick": 28730.91
+   },
+   "k2": {
+    "n": 11,
+    "max_error": 0.005000000004656613,
+    "max_h": 45.97,
+    "surface": 46143.9,
+    "basin_peak": 0.0,
+    "basin_in": 0.0,
+    "basin_out": 0.0,
+    "pour_out": 50181.4,
+    "pour_left": 549818.6,
+    "film": 30184.6,
+    "wrap": 15959.3,
+    "touch": 0,
+    "pick": 0.0
+   }
+  }
+ },
+ "videos": {
+  "01-红莓露-碗内三动作.mp4": {
+   "frames": 429,
+   "duration": 17.88
+  },
+  "02-柠檬胶-碗内三动作.mp4": {
+   "frames": 429,
+   "duration": 17.88
+  },
+  "03-蓝湖胶-碗内三动作.mp4": {
+   "frames": 429,
+   "duration": 17.88
+  },
+  "04-紫葡萄-碗内三动作.mp4": {
+   "frames": 429,
+   "duration": 17.88
+  },
+  "05-牛奶-碗内三动作.mp4": {
+   "frames": 429,
+   "duration": 17.88
+  },
+  "06-蜂蜜-碗内三动作.mp4": {
+   "frames": 429,
+   "duration": 17.88
+  },
+  "TouchLab-1.9-v19-Bowl.mp4": {
+   "frames": 2574,
+   "duration": 107.25
+  }
+ },
+ "full_chapters": [
+  [
+   "红莓露  搅动 · 捞水 · 倒到球上",
+   0.0
+  ],
+  [
+   "柠檬胶  搅动 · 捞水 · 倒到球上",
+   17.88
+  ],
+  [
+   "蓝湖胶  搅动 · 捞水 · 倒到球上",
+   35.75
+  ],
+  [
+   "紫葡萄  搅动 · 捞水 · 倒到球上",
+   53.62
+  ],
+  [
+   "牛奶  搅动 · 捞水 · 倒到球上",
+   71.5
+  ],
+  [
+   "蜂蜜  搅动 · 捞水 · 倒到球上",
+   89.38
+  ]
+ ],
+ "png_frames": 2589,
+ "captured_frames_used": 2574
+}
