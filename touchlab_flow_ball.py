@@ -1,4 +1,4 @@
-bl_info = {'name':'TouchLab Flow | 弹性软球','author':'TouchLab','version':(1,9,19),'blender':(4,5,0),'category':'Physics','location':'3D View > N > Flow Ball','description':'六种彩色液体斜向喷溅、戳压、拍压握揉、掌心接水；弹性软球与实时拖腕。'}
+bl_info = {'name':'TouchLab Flow | 弹性软球','author':'TouchLab','version':(1,10,0),'blender':(4,5,0),'category':'Physics','location':'3D View > N > Flow Ball','description':'六种彩色液体斜向喷溅、戳压、拍压握揉、掌心接水；弹性软球与实时拖腕。'}
 
 import math, time, traceback
 from math import sin, cos, pi
@@ -9,7 +9,7 @@ from mathutils.bvhtree import BVHTree
 import numpy as np
 
 # All solver coordinates are millimetres. The contact chart covers the crown; a meridian chart wraps underneath.
-NX, NY = 163, 163
+NX, NY = 193, 193  # ±96 mm, including the entire 95 mm cavity and one dry guard cell
 CX, CY = NX//2, NY//2
 X,Y = np.meshgrid(np.arange(NX,dtype=float)-CX, np.arange(NY,dtype=float)-CY)
 GRID=np.column_stack([X.ravel(),Y.ravel(),np.zeros(X.size)]).astype('f')
@@ -306,12 +306,209 @@ def bowl(s):
         else:poly.material_index=0
     return ob
 
+# The sampled support is hidden. Old 1.9 files have 163² samples at 1 mm.
+# Preserve their custom heights and regenerate analytic receivers at full size.
+def write_support(o,z):
+    data=o['support'].data
+    if len(data.vertices)!=X.size:
+        data.clear_geometry()
+        data.vertices.add(X.size)
+    pts=GRID.copy();pts[:,2]=np.asarray(z).ravel()
+    put(data,pts)
+
+def cavity_base():
+    rs=(BOWL_R**2+BOWL_DEPTH**2)/(2.*BOWL_DEPTH)
+    rr=X*X+Y*Y
+    return np.where(rr<=BOWL_R**2,BOWL_FOOT+rs-np.sqrt(np.maximum(0.,rs**2-rr)),-10000.)
+
+def read_support(s,o,vessel):
+    data=o['support'].data
+    if vessel:
+        if o.get('bowl') is None:raise ValueError('缺少碗，请撤销删除或恢复软球')
+        z=cavity_base()
+    elif not s.get('flow_external'):
+        z=np.where(BALL_OK,SPHERE,-10000.)
+    else:
+        n=math.isqrt(len(data.vertices))
+        if n*n!=len(data.vertices) or n not in (163,NX):
+            raise ValueError('静态参考面的网格已改变，请重新采样')
+        z=getpts(data)[:,2].reshape(n,n)
+        if n<NX:z=np.pad(z,(NX-n)//2,constant_values=-10000.)
+    if len(data.vertices)!=X.size:write_support(o,z)
+    return z.astype(float)
+
+def switch_receiver(s,o,external):
+    s['flow_external']=external;s['flow_vessel']=0;s['flow_pour']=False;s['flow_prefill']=0.
+    for k in ('flow_bowl_kind','flow_pour_volume'):
+        if k in s:del s[k]
+    for role in ('bowl','bowlwater'):
+        if role in o:o[role].hide_viewport=o[role].hide_render=True
+    for name in LIQUID_ROLES:
+        ob=o[name];ob.location=(0.,0.,0.);ob.rotation_euler=(0.,0.,0.)
+
+def setup_bowl(s,o):
+    s['flow_external']=True
+    o['ball'].hide_viewport=o['ball'].hide_render=True
+    write_support(o,cavity_base())
+    o['bowl'].lock_scale=(True,)*3
+
+class BowlDomain:
+    """Local 1 mm columns. World up is projected into bowl coordinates."""
+    def domain_setup(self):
+        if not self.vessel:return
+        self.vessel_cell=self.ok
+        self.vessel_lip=np.where(self.ok,np.maximum(0.,bowl_brim_z()-self.base),0.)
+        self.pool_spill=0.
+        self.pool_pairs=[]
+        for l,r in ((np.s_[:,:-1],np.s_[:,1:]),(np.s_[:-1,:],np.s_[1:,:])):
+            self.pool_pairs.append((l,r,self.ok[l]&self.ok[r]))
+        self.sync_domain()
+
+    def local_point(self,p):
+        return self.axes.T@(vec(p)-self.center)
+
+    def local_pose(self,ob):
+        return self.local_point(ob.location),self.axes.T@vec(ob.rotation_euler.to_matrix())
+
+    def sync_domain(self):
+        if not self.vessel:return
+        b=self.o['bowl']
+        if b.parent or max(abs(c-1.) for c in b.scale)>1.e-5:
+            raise ValueError('请使用独立碗并保持缩放为 1，支持平移和旋转')
+        M=np.asarray(b.matrix_basis,dtype=float)
+        old=self.axes;c=self.center
+        self.axes=M[:3,:3].copy();self.center=M[:3,3].copy()
+        self.inverse[:3,:3]=self.axes.T;self.inverse[:3,3]=-self.axes.T@self.center
+        self.up=self.axes[2]
+        # The liquid film moves with the vessel. Free parcels keep their world
+        # position and velocity when the user moves the vessel under them.
+        if not np.array_equal(c,self.center) or not np.array_equal(old,self.axes):
+            rot=self.axes.T@old;offset=self.axes.T@(c-self.center)
+            for p in self.jet.items:
+                p[0]=rot@p[0]+offset;p[1]=rot@p[1]
+            if self.pads is not None:self.pads=self.pads@rot.T+offset
+            if self.palm_origin is not None:self.palm_origin=rot@self.palm_origin+offset
+        if self.drawing:
+            for key in LIQUID_ROLES:
+                ob=self.o[key]
+                if not np.allclose(np.asarray(ob.matrix_basis),M,rtol=0.,atol=2.e-6):
+                    ob.matrix_basis=b.matrix_basis
+
+    def bank_pool(self,h,source,amount,move,mixed):
+        # Displaced volume first raises a local bank. Any remaining water
+        # must fill *all* usable room before pressure can force a spill.
+        if amount<=0.:return 0.
+        room=np.maximum(0.,np.minimum(self.capacity,self.vessel_lip)-h)
+        direct=source>1.e-9
+        if not mixed:
+            w=np.minimum(1.,room/2.)*reach(direct.astype(float),6)
+            n=float(w.sum())
+            if n>1.e-9:
+                give=np.minimum(room,w*(amount/n))
+                h+=give;room-=give;amount-=float(give.sum())
+        if amount>1.e-9:
+            # For a joined pad this is a display-only distribution. Use the
+            # local pad footprint and return unplaced volume to the caller.
+            if mixed:room*=reach(direct.astype(float),4)>0.
+            n=float(room.sum())
+            if n>1.e-9:
+                f=min(1.,amount/n);h+=room*f;amount-=n*f
+        if not mixed and amount>1.e-8:
+            self.pool_spill+=amount;self.out+=amount
+        return max(0.,amount)
+
+    def trim_pool(self):
+        # Contact and injection can temporarily overfill individual columns.
+        # Redistribute before spilling. Only the outer *physical* rim is open.
+        over=np.maximum(self.h-self.vessel_lip,0.)
+        amount=float(over.sum())
+        if amount>1.e-8:
+            self.h-=over;self.bank_pool(self.h,over,amount,self.block_move,False)
+
+    def shed_pool(self,amount,down):
+        self.pool_spill+=amount
+        count=min(14,max(1,math.ceil(amount/1700.)))
+        for j in range(count):
+            if len(self.jet.items)>=MAX_DROPS-1:
+                self.out+=amount*(count-j)/count
+                break
+            a=((j+.5)/count-.5)*.5
+            radial=np.array((down[0]*cos(a)-down[1]*sin(a),down[1]*cos(a)+down[0]*sin(a),0.))
+            q=(BOWL_R+BOWL_WALL+.5)*radial;q[2]=bowl_brim_z()
+            v=radial*(72.+35./(1.+self.mu))-self.up*54.
+            self.jet.add(q,v,amount/count,3,source='lip')
+            self.jet.shed+=amount/count
+
+    def spread_pool(self,dt,mu,stick,solid):
+        h=self.h;vol=float(h.sum())
+        if vol<1.e-9:return
+        self.trim_pool()
+        g=math.sqrt(self.gravity/9.81)
+        u=self.up;tilt=math.hypot(u[0],u[1])
+        if tilt<1.e-6:tilt=0.
+        top=np.minimum(self.capacity,self.vessel_lip)
+        if g>0. and (tilt or u[2]<0.):
+            # A world-horizontal plane through the lowest edge determines
+            # the stable volume for the current angle. Relaxation limits
+            # discharge per second. The rest remains available on righting.
+            down=-u[:2]/tilt if tilt else np.array((1.,0.))
+            if u[2]<=.0001:target=np.zeros_like(h)
+            else:
+                slope=(u[0]*X+u[1]*Y)/u[2]
+                crest=bowl_brim_z()-BOWL_R*tilt/u[2]
+                target=np.clip(crest-slope-self.base,0.,top)
+            excess=float(h.sum()-target.sum())
+            if excess>1.e-7:
+                k=g*(2.5+7.5*math.sqrt(max(tilt,1.-u[2])))/(1.+mu**1.25*1.35/self.density+solid)
+                f=1.-math.exp(-k*dt)
+                h+=(target-h)*f
+                self.shed_pool(excess*f,down)
+                self.impact*=1.-f
+                if u[2]<=.0001:return
+        # Conservative relaxation to the hydrostatic free surface. A short
+        # active-set solve accounts for dry wall and hand/obstacle ceilings.
+        # A finite mobility preserves transient waves and material differences.
+        active=np.max(np.abs(self.impact))>.002
+        if not g and not active:return
+        if tilt and u[2]>.0001:bed=self.base+(u[0]*X+u[1]*Y)/u[2]
+        else:bed=self.base
+        if g:
+            vol=float(h.sum())
+            wet=(h>1.e-7)&(top>0.)
+            if wet.any():
+                level=float((bed[wet]+h[wet]).mean())
+                target=np.clip(level-bed,0.,top)
+                for _ in range(8):
+                    diff=vol-float(target.sum())
+                    if abs(diff)<1.e-7:break
+                    count=np.count_nonzero((target>0.)&(target<top))
+                    if not count:break
+                    level+=diff/count
+                    target=np.clip(level-bed,0.,top)
+                # Do not gain or lose a drop when no active set converges.
+                if abs(vol-float(target.sum()))<1.e-7:
+                    f=1.-math.exp(-dt*g*(7.5+11./(1.+mu*5.))/(1.+mu*2./self.density+solid*2.))
+                    h+=(target-h)*f
+        if active:
+            # Each cell may offer at most one quarter of its volume and
+            # receive at most one quarter of its free room per face.
+            mom=self.impact
+            for k,(l,r,pair) in enumerate(self.pool_pairs):
+                vel=mom[...,k]
+                flux=dt*(np.maximum(vel[l],0.)+np.minimum(vel[r],0.))
+                flux*=pair
+                np.clip(flux,-.24*np.minimum(h[r],np.maximum(0.,top[l]-h[l])),
+                        .24*np.minimum(h[l],np.maximum(0.,top[r]-h[r])),out=flux)
+                h[l]-=flux;h[r]+=flux
+            mom*=math.exp(-dt*(5.+28.*mu/self.density+24.*solid))
+            mom[(h<.01)|self.blocked]=0.
+        else:self.impact.fill(0.)
 def vessel_mask(v):
     return v.ok&(np.hypot(X,Y)<=BOWL_R)
 
 def vessel_level(v,volume):
     # Height of a horizontal free surface that holds `volume` in the cavity.
-    cav=vessel_mask(v);base=v.base[cav];lo=float(base.min());hi=float(v.base[v.ok].max())+1.
+    cav=vessel_mask(v);base=v.base[cav];lo=float(base.min());hi=bowl_brim_z()
     if volume<=0.:return lo
     for _ in range(40):
         mid=(lo+hi)*.5
@@ -542,6 +739,45 @@ def wrap_coords(field,xy):
 # Closed liquid domains: matched triangulation on the contact and free surfaces.
 # A vertical prism with linearly changing height has volume A*(h0+h1+h2)/3.
 # Integrate this actual tessellation, not a bbox or an arbitrary solidify offset.
+_POOL_GRID=GRID.reshape(NY,NX,3)[::2,::2].reshape(-1,3)
+_POOL_WIDTH=(NX+1)//2
+_q=np.arange(_POOL_WIDTH**2).reshape(_POOL_WIDTH,_POOL_WIDTH)[:-1,:-1].ravel()
+_POOL_QUADS=np.column_stack((_q,_q+1,_q+_POOL_WIDTH+1,_q+_POOL_WIDTH))
+def publish_triangles(me,vertices,faces):
+    """Upload compact buffers. Rebuild even for equal counts if connectivity changed."""
+    me.clear_geometry()
+    if not len(faces):return
+    triangles=np.ascontiguousarray(faces,dtype='i').reshape(-1,3)
+    me.vertices.add(len(vertices));me.loops.add(triangles.size);me.polygons.add(len(triangles))
+    me.vertices.foreach_set('co',np.ascontiguousarray(vertices,'f').ravel())
+    me.attributes['.corner_vert'].data.foreach_set('value',triangles.ravel())
+    me.polygons.foreach_set('loop_start',np.arange(0,triangles.size,3,dtype='i'))
+    me.polygons.foreach_set('use_smooth',np.ones(len(triangles),bool))
+    me.update(calc_edges=True)
+
+def clip_grid(mask):
+    """Indexed wet cells and shared edge cuts, with independent diagonal islands."""
+    width=mask.shape[1];flat=mask.ravel()
+    inside=np.flatnonzero(flat);first=len(inside)
+    x=np.flatnonzero(mask[:,:-1]!=mask[:,1:]);x+=x//(width-1)
+    y=np.flatnonzero(mask[:-1]!=mask[1:])
+    a=np.r_[x,y];b=np.r_[x+1,y+width]
+    ids=np.full(mask.size,-1,'i');ids[inside]=np.arange(first)
+    u=np.full_like(ids,-1);v=u.copy()
+    u[x]=first+np.arange(len(x));v[y]=first+len(x)+np.arange(len(y))
+    w=mask.astype('u1');case=(w[:-1,:-1]+2*w[:-1,1:]+4*w[1:,1:]+8*w[1:,:-1]).ravel()
+    idx=np.flatnonzero(case==15);idx+=idx//(width-1)
+    q=ids[idx];r=ids[idx+width]
+    parts=[np.column_stack((q,q+1,r+1)),np.column_stack((q,r+1,r))]
+    edge=np.flatnonzero((case>0)&(case<15));codes=case[edge]
+    i=edge+edge//(width-1);j=i+width
+    links=np.column_stack((ids[i],ids[i+1],ids[j+1],ids[j],u[i],v[i+1],u[j],v[i]))
+    for code,polys in CLIPS.items():
+        rows=links[codes==code]
+        if not len(rows):continue
+        for poly in polys:
+            for k in range(1,len(poly)-1):parts.append(rows[:,[poly[0],poly[k],poly[k+1]]])
+    return inside,a,b,np.vstack(parts)
 def build_film(field):
     ob=field.o['film'];me=ob.data
     if len(me.vertices):me.clear_geometry()
@@ -577,9 +813,13 @@ def build_film(field):
     np.minimum(height,ceiling,out=height)
     edge=.068+.048*(1.-field.adhesion)+.028*(1.-field.adhesion)**3.5*max(0.,1.-field.mu)
     edge=min(edge,.35*max(.001,height.max(),float(field.wrap.max())*.15))
+    coarse=field.vessel and not field.links.any() and not field.jet.strips and h.max()>2.
     if curved:
         height,ceiling,threshold=wrap_chart(field,height,ceiling,edge)
         mask=WOK;grid=WG;quads=WQUADS;width=WN
+    elif coarse:
+        height=height[::2,::2];ceiling=ceiling[::2,::2]
+        threshold=edge;mask=field.ok[::2,::2];grid=_POOL_GRID;quads=_POOL_QUADS;width=_POOL_WIDTH
     else:threshold=edge;mask=field.ok;grid=GRID;quads=QUADS;width=NX
     signed=height-threshold
     # Preserve thin, newly landed water under an actual incoming stream.
@@ -628,7 +868,7 @@ def build_film(field):
         pad=.031+.027*min(1.,field.soft.peak/3.)+.014/np.maximum(.087,1.-r2)**1.5
         bottom=field.soft.surface(x,y)+pad
     else:
-        floor=field.base.ravel();idx=np.where(ok[left],left,right);idr=np.where(ok[right],right,left)
+        floor=(field.base[::2,::2] if coarse else field.base).ravel();idx=np.where(ok[left],left,right);idr=np.where(ok[right],right,left)
         bottom=np.r_[floor[inside],lerp(floor[idx],floor[idr],fraction)]+.045
     cap=np.maximum(.006,field.skin_ceiling(x,y)-bottom-.085)
     cap[:count]=np.minimum(cap[:count],ceiling.ravel()[inside])
@@ -668,6 +908,10 @@ def build_film(field):
     field.shell_volume=float(thick@weights);field.display_film=np.zeros_like(X)
     if curved:
         view=np.zeros_like(height);view.ravel()[inside]=thick[:count];field.display_film=view[WCROP].copy()*field.ok
+    elif coarse:
+        field.display_film=h.copy()
+        dense=(inside//width)*2*NX+(inside%width)*2
+        field.display_film.ravel()[dense]=thick[:count]
     else:field.display_film.ravel()[inside]=thick[:count]
     pts=np.empty((2*n,3),'f');pts[:n,:2]=pts[n:,:2]=xy
     pts[:n,2]=bottom+thick;pts[n:,2]=bottom;field.rim=pts[count:n].copy()
@@ -715,7 +959,7 @@ def build_film(field):
             correction=np.minimum(spare,gain*(abs(residual)/norm));spare-=correction
             correction*=np.sign(residual);thick+=correction
             delta=float(correction@weights);field.shell_volume+=delta;residual-=delta
-        pts[:n,2]=bottom+thick;field.display_film.ravel()[inside]=thick[:count]
+        pts[:n,2]=bottom+thick;field.display_film.ravel()[dense if coarse else inside]=thick[:count]
     if any(part[1]=='film' for part in field.jet.strips):
         alltri=np.concatenate((upper,tri[:,::-1]+n,skirt[:,[0,1,2]],skirt[:,[0,2,3]]))
         if fused_surface(field,'film',me,pts,alltri,len(tri)-len(field.removed_tris)):return
@@ -833,7 +1077,8 @@ def smooth_inlet(pts,top,live,rings):
     # the same tick. Follow the actual top sheet along the impact axis.
     near=abs(d[:,2])<24.
     size=max(.88,rad*1.34)
-    candidates=np.flatnonzero(live & ((sq<(size+2.5)**2)&near)[top].any(1))
+    candidate=(sq<(size+2.5)**2)&near
+    candidates=np.flatnonzero(live & (candidate[top[:,0]]|candidate[top[:,1]]|candidate[top[:,2]]))
     if not len(candidates):return
     t=top[candidates]
     av=pts[t].mean(axis=1)
@@ -1116,7 +1361,7 @@ class Jet:
         if not self.items:return
         carry=self.items;self.items=[];g=field.gravity*1000.
         pts=np.array([v[0] for v in carry]);vel=np.array([v[1] for v in carry]);r=np.array([v[4] if v[3] else .24 for v in carry]);old=pts.copy()
-        pts+=vel*h;pts[:,2]-=.5*g*h*h;vel[:,2]-=g*h
+        pts+=vel*h;pts-=field.up*(.5*g*h*h);vel-=field.up*(g*h)
         x,y=pts[:,:2].T;z=sample(field.base,x,y)+sample(field.h,x,y,0.)
         # Intersect the same stretched ellipsoids shown in the viewport.
         # A free falling tip can touch a pool well before its centre does.
@@ -1269,13 +1514,15 @@ class Jet:
             if dest=='welded':continue
             a=np.arange(len(xyz)).reshape(-1,WATER_N)+offset
             b=np.roll(a,-1,axis=1)
-            faces.extend(np.stack((a[:-1],b[:-1],b[1:],a[1:]),axis=-1).reshape(-1,4).tolist())
-            faces.extend((a[0,::-1].tolist(),a[-1].tolist()))
+            x=a[:-1];y=b[:-1]
+            faces.extend((np.stack((x,y,b[1:]),axis=-1).reshape(-1,3),
+                          np.stack((x,b[1:],a[1:]),axis=-1).reshape(-1,3)))
+            for row in (a[0,::-1],a[-1]):
+                faces.append(np.column_stack((np.full(len(row)-2,row[0]),row[1:-1],row[2:])))
             vertices.append(xyz);offset+=len(xyz)
         me=thread.data
         if vertices:
-            me.clear_geometry();me.from_pydata(np.vstack(vertices).tolist(),[],faces)
-            me.polygons.foreach_set('use_smooth',np.ones(len(faces),bool));me.update()
+            publish_triangles(me,np.vstack(vertices),np.vstack(faces))
         elif len(me.vertices):me.clear_geometry()
         if thread.hide_viewport==bool(vertices):thread.hide_viewport=thread.hide_render=not bool(vertices)
         if drops.hide_viewport==bool(spray):drops.hide_viewport=drops.hide_render=not bool(spray)
@@ -1595,6 +1842,10 @@ def shade_fluid(mat,style):
 class PalmContact:
     def hand_floor(self,x,y):
         # The collision shell extends past the outlet of the liquid film.
+        if self.vessel:
+            rr=x*x+y*y
+            rs=(BOWL_R**2+BOWL_DEPTH**2)/(2.*BOWL_DEPTH)
+            return np.where(rr<=BOWL_R**2,BOWL_FOOT+rs-np.sqrt(np.maximum(0.,rs**2-rr)),-10000.)
         if self.soft is None:return sample(self.base,x,y)
         return self.soft.surface(x,y)
     def palm_soften(self,pos,B,force,dt):
@@ -1676,7 +1927,7 @@ class LiveContact:
         # finger bases. A raised palm stays open even with a high force setting.
         w=self.o['wrist'];self.palmar_grip=0.
         if w['open']<=0.:return
-        B=vec(w.rotation_euler.to_matrix());pos=vec(w.location)
+        pos,B=self.local_pose(w)
         q=np.array([[0.,53.,-16.],[0.,82.,-13.],[-22.,121.,-11.],[0.,156.,-17.],[22.,131.,-13.]])@B.T+pos
         x,y,z=q.T
         if self.soft:
@@ -1895,8 +2146,10 @@ def wet_surface(field,pts,tri,n):
         # underside. Its footprint and thickness integrate to the carried volume.
         attached=field.links[k]>0.;base_ids=None
         if attached and len(tri):
-            q=field.anchor[k];dist=np.sum((pts[tri[:,0],:2]-q)**2,axis=1)
-            valid=np.flatnonzero((dist<36.)&(tri.max(1)<field.wet_nodes)&~remove&(pts[tri[:,0],2]>field.hand_floor(*q)-8.))
+            q=field.anchor[k];xy=pts[tri[:,0],:2]-q;dist=np.einsum('ij,ij->i',xy,xy)
+            candidates=np.flatnonzero((dist<36.)&~remove)
+            c=tri[candidates]
+            valid=candidates[(c.max(1)<field.wet_nodes)&(pts[c[:,0],2]>field.hand_floor(*q)-8.)]
             if len(valid):
                 idx=valid[np.argmin(dist[valid])];base_ids=tri[idx];root=pts[base_ids].mean(0).astype(float)
                 if root[2]+.38>=p[2] or any(int(i) in used for i in base_ids):base_ids=None
@@ -2333,10 +2586,11 @@ def obstacle_stamp(ob):
     if not ob:return ()
     return (ob.as_pointer(),ob.data.as_pointer(),*np.array(ob.matrix_world).ravel())
 
-def obstacle_shape(ob):
+def obstacle_shape(ob,world_to_bowl=None):
     # A separate solid above the receiver: sample the first arrival from below,
     # NOT its top. A hovering object can therefore leave a channel underneath.
     mesh=ob.data;mesh.calc_loop_triangles();M=np.array(ob.matrix_world)
+    if world_to_bowl is not None:M=world_to_bowl@M
     pts=getpts(mesh)@M[:3,:3].T+M[:3,3];faces=np.empty(len(mesh.loop_triangles)*3,'i')
     mesh.loop_triangles.foreach_get('vertices',faces)
     if not len(faces):raise ValueError('排液碰撞体需要有表面的网格')
@@ -2368,11 +2622,13 @@ class SolidContact:
             self.split.append((rev[a[valid]],rev[b[valid]]))
             self.part_faces.append(rev[self.faces[rev[self.faces[:,0]]>=0]])
     def obstacle(self,s):
-        obj=s.get('flow_obstacle');stamp=obstacle_stamp(obj);self.block_move.fill(0.)
+        obj=s.get('flow_obstacle')
+        stamp=obstacle_stamp(obj)+(tuple(self.inverse.ravel()) if obj and self.vessel else ())
+        self.block_move.fill(0.)
         if stamp!=self.block_key:
             if obj:
-                self.block_tree,self.block_floor,self.block_hi=obstacle_shape(obj)
-                loc=vec(obj.matrix_world.translation)
+                self.block_tree,self.block_floor,self.block_hi=obstacle_shape(obj,self.inverse if self.vessel else None)
+                loc=self.local_point(obj.matrix_world.translation)
                 if self.block_loc is not None:self.block_move=np.clip(loc-self.block_loc,-16.,16.)
                 self.block_loc=loc
             else:self.block_tree=self.block_floor=self.block_loc=None
@@ -2392,7 +2648,7 @@ class SolidContact:
         self.hull.fill(1.e4);self.column_gap.fill(1.e4);self.hand_tree=None;self.hand_hit_id=None
         need_tree=bool(self.jet.items or self.o['tube']['pressure']>.001)
         if need_tree:
-            sweep=[self.o['tube'].location[:]] if self.o['tube']['pressure']>.001 else []
+            sweep=[self.local_point(self.o['tube'].location)] if self.o['tube']['pressure']>.001 else []
             for p,u,vol,kind,r,age in self.jet.items:sweep.extend((p,p+u*.055))
             bounds=np.array(sweep);low=bounds.min(0)-11.;high=bounds.max(0)+11.
         if not (self.has_pool or self.held.any() or need_tree):return
@@ -2412,11 +2668,12 @@ class SolidContact:
                     faces.append(rev.reshape(-1,3)+offset);owners.append(np.full(len(tri),k,'i'))
                     chunks.append(q[unique]);offset+=len(unique)
             if not self.has_pool and not self.held.any():continue
+            if self.vessel and not self.held[k] and float(q[:,2].min())>bowl_brim_z()+6.:continue
             a,b=self.split[k];xyz=np.concatenate((q,.5*(q[a]+q[b])))
             x,y,z=xyz.T;i=np.rint(x).astype('i')+150;j=np.rint(y).astype('i')+150
             within=(i>=0)&(i<301)&(j>=0)&(j<301);np.minimum.at(self.hull,(j[within],i[within]),z[within])
             if self.bounded:
-                ii=i-150+CX;jj=j-150+CY;near=(ii>=0)&(ii<NX)&(jj>=0)&(jj<NY)&(z<195.)
+                ii=i-150+CX;jj=j-150+CY;near=(ii>=0)&(ii<NX)&(jj>=0)&(jj<NY)&(z<(55. if self.vessel else 195.))
                 if near.any():
                     # Height relative to the curved receiver, not the lowest
                     # world Z of a different column on its downhill side.
@@ -2426,16 +2683,6 @@ class SolidContact:
             self.hand_tree=BVHTree.FromPolygons(np.concatenate(chunks).tolist(),np.concatenate(faces).tolist(),all_triangles=True)
             self.hand_hit_id=np.concatenate(owners)
         lower_envelope(self.hull,2)
-        if self.vessel and self.soft is None:
-            # Bowl solid boundary for the liquid: only the open cavity (ok)
-            # stores liquid and it has no fixed ceiling (the hand gap is set by
-            # solve_space). Vessel scenes use no side-wall meridian chart, so the
-            # hand-displaced liquid is banked around the hand and up the bowl.
-            cavity=self.ok&(np.hypot(X,Y)<=BOWL_R)
-            self.vessel_cell=cavity
-            self.vessel_roof=np.where(cavity,1.e4,0.)
-            self.vessel_floor=np.where(cavity,1.e4,0.)
-            self.vessel_lip=np.where(cavity,np.maximum(0.,bowl_brim_z()-self.base),0.)
     def skin_ceiling(self,x,y):
         i=np.clip(np.rint(x).astype('i')+150,0,300);j=np.clip(np.rint(y).astype('i')+150,0,300)
         z=self.hull[j,i]
@@ -2496,43 +2743,8 @@ class SolidContact:
         # one tall spike. Broaden the footprint before adding more depth.
         mixed=h is not self.h
         ceiling=np.minimum(self.capacity,8.+3.*self.mu) if mixed else self.capacity
-        if self.vessel and self.vessel_floor is not None and not self.block_active:
-            # Source centroid is also needed by the final bowl-wide overflow pass.
-            s0=float(source.sum())
-            x0=float((X*source).sum()/s0) if s0>1.e-12 else 0.
-            y0=float((Y*source).sum()/s0) if s0>1.e-12 else 0.
-            # Liquid under the palm rises around the hand instead of through it.
-            # Lift every column inside the contact up to the bowl surface / hand
-            # underside, then spread the remainder from the widened source.
-            top=np.minimum(self.capacity,self.vessel_roof if self.vessel_roof is not None else 1.e4)
-            if self.vessel_lip is not None:np.minimum(top,self.vessel_lip,out=top)
-            if mixed:
-                np.minimum(top,self.vessel_floor+8.+3.*self.mu,out=top)
-            room=np.maximum(0.,top-h)
-            allow=(source>.001)|((room>0.)&(top>-9000.))
-            grow=(reach(source,8)>1.e-6)&(top>-9000.)
-            weight=np.where(allow,grow.astype(float),0.)*np.minimum(1.,room/2.)
-            # Prefer columns the hand actually covers, then the ring next to it.
-            direct=(source>.001)&(room>0.)
-            if direct.any():
-                give=np.minimum(room,direct.astype(float)*(amount/direct.sum()))
-                take=float(give.sum());h+=give;amount-=take;room=np.maximum(0.,top-h)
-            weight=np.where(top>-9000.,weight,0.)
-            for _ in range(3):
-                norm=float(weight.sum())
-                if norm<1.e-12 or amount<1.e-9:break
-                give=np.minimum(room,weight*(amount/norm));h+=give;amount-=float(give.sum())
-                room-=give;weight*=room>1.e-9
-            if amount>=1.e-9:
-                # Last resort: any free bowl surface, nearest the loaded palm first.
-                weight=np.where(top>-9000.,np.minimum(1.,room)/(1.+(X-x0)**2+(Y-y0)**2),0.)
-                norm=float(weight.sum())
-                if norm>1.e-12:
-                    give=np.minimum(room,weight*(amount/norm));h+=give;amount-=float(give.sum())
-            # Displaced pool liquid that no longer fits under the brim spills over
-            # the rim. A joined coating is returned to the caller instead.
-            if not mixed:self.out+=max(0.,amount)
-            return max(0.,amount)
+        if self.vessel and self.soft is None:
+            return self.bank_pool(h,source,amount,move,mixed)
         room=np.maximum(0.,ceiling-h);mobile=max(0.,1.-self.mu)**1.5*(1.-self.solid)
         x0=float((X*source).sum()/source.sum());y0=float((Y*source).sum()/source.sum())
         dx=X-x0;dy=Y-y0;dist=np.hypot(dx,dy);along=(dx*move[0]+dy*move[1])/(dist+1.)
@@ -2578,29 +2790,93 @@ class PalmBasin:
                                               np.r_[self.bas_y-step/2,self.bas_y[-1]+step/2]),axis=-1)
         self.bas_h=np.zeros((ny,nx));self.bas_signature=None
         self.basin=self.basin_in=self.basin_out=self.basin_peak=0.
-        self.basin_drops=0;self.basin_shown=False
+        self.basin_drops=0;self.basin_shown=bool(len(self.o['palmwater'].data.vertices))
         self.gap_vol=np.zeros(3);self.gap_landed=0.
         self.outlets={}
+    def _digit_grid(self,q,faces):
+        # Rasterize the actual skin on the same 1 mm lattice as the former
+        # upwards ray casts. Reuse unchanged digits and retain the owner of
+        # the first hit at each sample. There is no proxy collision mesh.
+        step=.5*self.bas_step;w=2*self.BAS_NX-1;h=2*self.BAS_NY-1
+        x=(q[:,0]-self.bas_x[0])/step;y=(q[:,1]-self.bas_y[0])/step
+        a,b,c=faces.T
+        def bounds(p,n):
+            lo=np.maximum(0,np.ceil(np.minimum(np.minimum(p[a],p[b]),p[c])-1.e-7).astype('i'))
+            hi=np.minimum(n-1,np.floor(np.maximum(np.maximum(p[a],p[b]),p[c])+1.e-7).astype('i'))
+            return lo,np.maximum(0,hi-lo+1)
+        x0,nx=bounds(x,w);y0,ny=bounds(y,h)
+        n=nx*ny;cum=n.cumsum()
+        tri=np.repeat(np.arange(len(n)),n);offset=np.arange(cum[-1])-(cum-n)[tri]
+        i=x0[tri]+offset%nx[tri];j=y0[tri]+offset//nx[tri]
+        a,b,c=faces[tri].T
+        dx=x[b]-x[a];dy=y[b]-y[a];ex=x[c]-x[a];ey=y[c]-y[a]
+        u=i-x[a];v=j-y[a];det=dx*ey-dy*ex
+        rec=np.divide(1.,det,out=np.zeros_like(det),where=abs(det)>1.e-10)
+        k=(u*ey-v*ex)*rec;t=(v*dx-u*dy)*rec
+        ok=(rec!=0.)&(k>=-1.e-7)&(t>=-1.e-7)&(k+t<=1.0000001)
+        z=q[:,2]
+        depth=z[a]+k*(z[b]-z[a])+t*(z[c]-z[a])
+        level=np.full(h*w,np.inf)
+        np.minimum.at(level,(j*w+i)[ok],depth[ok])
+        return level.reshape(h,w)
+
+    def _gap_blocked(self,origin,direction,length):
+        # Exact ray/triangle occlusion only for the narrow group of triangles
+        # on the path out through a finger gap. Both sides of the skin count.
+        ray=direction/max(1.e-9,np.linalg.norm(direction));end=origin+length*ray
+        lo=np.minimum(end,origin);hi=np.maximum(end,origin)
+        for q,faces,low,high in self.bas_ray:
+            test=((high[:,0]>=lo[0])&(low[:,0]<=hi[0])&
+                  (high[:,1]>=lo[1])&(low[:,1]<=hi[1])&
+                  (high[:,2]>=lo[2])&(low[:,2]<=hi[2]))
+            if not test.any():continue
+            a,b,c=q[faces[test]].transpose(1,0,2)
+            e1=b-a;e2=c-a;p=np.cross(ray,e2);offset=origin-a
+            def dot(x,y):return np.einsum('ij,ij->i',x,y)
+            det=dot(e1,p);inv=np.divide(1.,det,out=np.zeros_like(det),where=abs(det)>1.e-9)
+            u=dot(offset,p)*inv;v=dot(offset,np.cross(e1,ray))*inv
+            distance=dot(np.cross(offset,e1),e2)*inv
+            if ((inv!=0.)&(u>=0.)&(v>=0.)&(u+v<=1.)&(distance>=0.)&(distance<=length)).any():return True
+        return False
+
     def basin_sample(self):
         pose=getattr(self,'skin_pose',None)
         if pose is None:
             pose=[(self.relaxed(i,sat(self.o['wrist']['open'])),yaw)
                   for i,yaw in enumerate(map(self.finger_yaw,range(5)))]
-        sig=np.array([(*a,yaw) for a,yaw in pose])
-        if self.bas_signature is not None and np.max(abs(self.bas_signature-sig))<.012:return
+        sig=np.asarray([(*a,yaw) for a,yaw in pose])
+        shape=np.r_[self.squeeze,self.palm_press]
+        if not hasattr(self,'_digits'):self._digits={}
+        changed=False
+        for k in range(6):
+            state=np.r_[sig[k],shape[k]] if k<5 else np.array([shape[k]])
+            old=self._digits.get(k)
+            if old is not None and np.max(abs(old[0]-state))<.012:continue
+            q=self.palm.copy() if k==5 else finger_xyz(self.parts[k],np.zeros(3),np.eye(3),-pose[k][0],pose[k][1])
+            self._cache_digit(k,state,q)
+            changed=True
+        if not changed:return
         self.bas_signature=sig
-        P=[self.palm];faces=[self.part_faces[-1]];owners=[np.full(len(faces[0]),5)]
-        for k,(a,yaw) in enumerate(pose):
-            faces.append(self.part_faces[k]+sum(map(len,P)))
-            owners.append(np.full(len(faces[-1]),k))
-            P.append(finger_xyz(self.parts[k],np.zeros(3),np.eye(3),-a,yaw))
-        tree=BVHTree.FromPolygons(np.vstack(P).tolist(),np.vstack(faces).tolist(),all_triangles=True)
-        owners=np.concatenate(owners)
-        bed=np.zeros_like(self.bas_h);who=np.full(bed.shape,-1,'i')
-        for j,y in enumerate(self.bas_y):
-            for i,x in enumerate(self.bas_x):
-                hit,_,ix,_=tree.ray_cast((x,y,-150.),(0.,0.,1.))
-                if hit is not None:bed[j,i]=hit.z;who[j,i]=owners[ix]
+        self._assemble_digits()
+
+    def _cache_digit(self,k,state,q):
+        faces=self.part_faces[k]
+        expected=len(self.palm) if k==5 else len(self.parts[k][3])
+        if q.shape!=(expected,3) or state.shape!=((1,) if k==5 else (5,)):
+            raise ValueError('掌心采样数量不匹配')
+        grid=self._digit_grid(q,faces)
+        a,b,c=faces.T
+        low=np.minimum(np.minimum(q[a],q[b]),q[c])
+        high=np.maximum(np.maximum(q[a],q[b]),q[c])
+        self._digits[k]=(state,grid,(q,faces,low,high))
+
+    def _assemble_digits(self):
+        self.bas_ray=[self._digits[k][2] for k in range(6)]
+        layers=np.stack([self._digits[k][1] for k in range(6)])
+        z=layers.min(0);owner=layers.argmin(0).astype('i')
+        invalid=~np.isfinite(z);owner[invalid]=-1;z[invalid]=0.
+        self.fine_bed=z;self.fine_who=owner
+        bed=z[::2,::2];who=owner[::2,::2]
         mask=who>=0;self.bas_bed=bed;self.bas_mask=mask
         # An outlet requires empty samples with two distinct adjacent digits
         # on either side. Keep the centre line inside the measured opening.
@@ -2615,7 +2891,7 @@ class PalmBasin:
                     self.gap_x[j,col]=(self.bas_x[i]+self.bas_x[k])*.5
                     self.gap_width[j,col]=(k-i-1)*self.bas_step
         # bas_h is depth in mm. Only convert to mm³ at reservoir boundaries.
-        self.bas_owner=who;self.bas_tree=tree;self.bas_owners=owners;self.fine_bed=None
+        self.bas_owner=who
         self.bas_pairs=[]
         inner=mask.copy()
         for l,r in ((np.s_[:,:-1],np.s_[:,1:]),(np.s_[:-1,:],np.s_[1:,:])):
@@ -2802,7 +3078,7 @@ class PalmBasin:
                 z=self.bas_bed[j,i]-h[j,i]
                 # Reject a channel if the world-vertical path meets skin
                 # below it. Tilt can close even a locally open slot.
-                if self.bas_tree.ray_cast((x,y,z),-B[2],60.)[0] is not None:continue
+                if self._gap_blocked(np.array([x,y,z]),-B[2],60.):continue
                 q=pos+B@np.array([x,y,z])
                 # Gauge discharge along the finger from the upstream head
                 # and the liquid arriving on both sides. Pin the lip, not
@@ -2813,7 +3089,7 @@ class PalmBasin:
                 forward*=np.clip(1.-.19*slope,.2,1.55)
                 if prev and self.jet.tick-prev[0]<=2:forward=.68*prev[2]+.32*forward
                 v=np.array([0.,0.,-105.])+B[:,1]*forward
-                if self.bas_tree.ray_cast((x,y,z),B.T@v,45.)[0] is not None:
+                if self._gap_blocked(np.array([x,y,z]),B.T@v,45.):
                     v=np.array([0.,0.,-105.])
                 self.outlets[slot]=(self.jet.tick,y,forward)
                 self.jet.add(q,v,vol,6,source=1+slot)
@@ -2831,18 +3107,9 @@ class PalmBasin:
         fine[::2,::2]=h
         fine[1::2,::2]=.5*(h[1:]+h[:-1])
         fine[:,1::2]=.5*(fine[:,2::2]+fine[:,:-1:2])
-        if self.fine_bed is None:
-            self.fine_bed=np.zeros_like(fine)
-            self.fine_bed[::2,::2]=self.bas_bed
-            self.fine_who=np.full(fine.shape,-2,'i')
-            self.fine_who[::2,::2]=self.bas_owner
+        if not hasattr(self,'fine_bed'):self.basin_sample()
         z=self.fine_bed;who=self.fine_who
         step=.5*self.bas_step;x0=self.bas_x[0];y0=self.bas_y[0]
-        rows,cols=np.nonzero((who==-2)&(fine>.0001))
-        for j,i in zip(rows.tolist(),cols.tolist()):
-            hit,_,ix,_=self.bas_tree.ray_cast((x0+i*step,y0+j*step,-150.),(0.,0.,1.))
-            if hit is None:who[j,i]=-1
-            else:who[j,i]=self.bas_owners[ix];z[j,i]=hit.z
         # A change between two digits may straddle an opening too narrow
         # to hit a 1 mm sample. Keep a seam, except where a palm supports it.
         valid=who>=0
@@ -2936,9 +3203,7 @@ class PalmBasin:
         return xyz@B.T+pos,faces,len(top)
     def publish_palm(self,me,verts,faces,top_count):
         if fused_surface(self,'palmwater',me,verts,faces,top_count):return
-        me.clear_geometry()
-        me.from_pydata(verts.tolist(),[],faces.tolist())
-        me.polygons.foreach_set('use_smooth',np.ones(len(faces),bool));me.update()
+        publish_triangles(me,verts,faces)
     def basin_draw(self):
         o=self.o.get('palmwater')
         if o is None:return
@@ -2951,9 +3216,14 @@ class PalmBasin:
         self.publish_palm(me,verts,faces,top_count)
         self.basin_shown=True
 
-class Field(Runoff,SolidContact,WetContact,PalmContact,LiveContact,PalmBasin):
-    def __init__(self,s):
-        self.o=o=roles(s);self.base=getpts(o['support'].data)[:,2].reshape(NY,NX).astype(float);self.ok=self.base>-9999
+class Field(BowlDomain,Runoff,SolidContact,WetContact,PalmContact,LiveContact,PalmBasin):
+    def __init__(self,s,restoring=False):
+        self.o=o=roles(s)
+        self.vessel=bool(s.get('flow_vessel')) and bool(s.get('flow_external'))
+        self.base=read_support(s,o,self.vessel)
+        self.ok=self.base>-9999
+        self.center=np.zeros(3);self.axes=np.eye(3);self.up=self.axes[2];self.inverse=np.eye(4)
+        self.drawing=True
         self.bed=np.where(self.ok,self.base,-40.);self.h=np.zeros_like(X);self.held=np.zeros(6)
         self.total=self.out=self.pick=self.give=self.elapsed=self.ms=0.;self.contacts=0;self.maxdepth=0.;self.frame=None;self.sig=None;self.last=time.perf_counter()
         self.anchor=[None]*6;self.bridges=0;self.pads=None;self.pulse=0.
@@ -2964,7 +3234,6 @@ class Field(Runoff,SolidContact,WetContact,PalmContact,LiveContact,PalmBasin):
         # inverted hand pools there, spills over the rim as real free parcels
         # and drains steadily on the soft ball. Bookkeeping stays conservative.
         self.hand_up=False
-        self.vessel=bool(o.get('bowl') is not None and s.get('flow_external')) or bool(s.get('flow_vessel',0))
         self.age=np.zeros(6);self.links=np.zeros(6);self.thread_mm=0.;self.ruptures=0
         self.density=1.;self.string=0.;self.aim=False;self.style=-1
         self.palm_rest=self.palm.copy();self.palm_key=o['hand'].data.shape_keys.key_blocks['Pad.Palm']
@@ -2982,14 +3251,15 @@ class Field(Runoff,SolidContact,WetContact,PalmContact,LiveContact,PalmBasin):
         self.wave=np.zeros_like(self.h);self.wave_v=np.zeros_like(self.h)
         self.wrap_setup();self.jet=Jet();self.gravity=9.81;self.splash=1.;self.rounding=1.
         self.rest=self.base.copy();self.soft=None if s.get('flow_external') else Elastic(o['ball']);self.solid_setup();self.palm_basin_setup()
+        self.domain_setup()
         self.contact_faces=self.part_faces.copy()
         local=np.full(len(self.palm),-1,'i')
         local[self.bottom]=np.arange(len(self.bottom))
         bottom_faces=local[self.part_faces[-1]]
         self.contact_faces[-1]=bottom_faces[(bottom_faces>=0).all(axis=1)]
         self.slopes=(np.diff(self.bed,axis=0),np.diff(self.bed,axis=1))
-        if s.get('flow_demo') and s.get('flow_prewet'):self.prewet(s)
-        if self.vessel and self.soft is None and float(s.get('flow_prefill',0.))>0.:vessel_fill(self,float(s['flow_prefill']))
+        if not restoring and not s.get('flow_empty') and s.get('flow_demo') and s.get('flow_prewet'):self.prewet(s)
+        if not s.get("flow_empty") and self.vessel and self.soft is None and float(s.get('flow_prefill',0.))>0.:vessel_fill(self,float(s['flow_prefill']))
         self.pour_setup(s)
     # ---- Bowl carried above the soft ball: a tilted container whose contents
     # pour over the low rim as ordinary jet parcels onto the live receiver. ----
@@ -3017,7 +3287,7 @@ class Field(Runoff,SolidContact,WetContact,PalmContact,LiveContact,PalmBasin):
         self.pour_rim=self.pour_mask&~inner
         self.pour_rim_x=gx[self.pour_rim];self.pour_rim_y=gy[self.pour_rim]
         self.pour_rim_bed=self.pour_bed[self.pour_rim]
-        vol=max(0.,float(s.get('flow_pour_volume',48000.)))
+        vol=0. if s.get("flow_empty") else max(0.,float(s.get('flow_pour_volume',48000.)))
         lo=float(self.pour_bed[self.pour_mask].min());hi=self.pour_lip
         for _ in range(36):
             mid=(lo+hi)*.5
@@ -3033,6 +3303,7 @@ class Field(Runoff,SolidContact,WetContact,PalmContact,LiveContact,PalmBasin):
         mat=self.o['film'].data.materials[0]
         if ob is None:
             d=bpy.data.meshes.new('Flow / bowlwater');ob=object_for(s,'bowlwater','Flow / 碗中液体',d);ob.hide_select=True
+        self.o['bowlwater']=ob
         if not ob.data.materials:ob.data.materials.append(mat)
         self.pour_mesh=ob
         # The pour surface is true geometry resting on the inner bowl wall; the
@@ -3043,106 +3314,55 @@ class Field(Runoff,SolidContact,WetContact,PalmContact,LiveContact,PalmBasin):
         self.pour_sig=None
         self.pour_cap=0
     def pour_draw(self):
-        h=self.pour_h;wet=h>.085
-        if not wet.any():
-            if len(self.pour_mesh.data.vertices):self.pour_mesh.data.clear_geometry()
-            return
-        # Display only: refine the 2 mm solver cells onto a 1 mm lattice and
-        # clip the cells against an iso-height contour (marching squares) so
-        # the meniscus meets the ceramic along a smooth curve, not 2 mm steps.
-        n=h.shape[0]
-        # Display only: liquid above the lip crest is already spilling as a jet;
-        # cut it back to the lip for the surface mesh so a tilted, brimful bowl
-        # never paints a collar or skirt through the ceramic.
-        hd=np.minimum(h,np.maximum(0.,self.pour_lip-self.pour_bed)*(1.-.03))
-        msk=self.pour_mask.astype(float);norm=np.maximum(soften(msk),1e-4)
-        g1=soften(hd*msk)/norm;g2=soften(g1*msk)/norm;g2=soften(g2*msk)/norm
-        fx=np.linspace(0,n-1,(n-1)*2+1);i0=np.floor(fx).astype(int);i1=np.minimum(i0+1,n-1);fu=fx-i0
-        hh=g2[i0,:]*(1-fu)[:,None]+g2[i1,:]*fu[:,None]
-        hh=hh[:,i0]*(1-fu)[None,:]+hh[:,i1]*fu[None,:]
-        bed=self.pour_bed;bed=bed[i0,:]*(1-fu)[:,None]+bed[i1,:]*fu[:,None]
-        bed=bed[:,i0]*(1-fu)[None,:]+bed[:,i1]*fu[None,:]
-        # The filter above only softens the meniscus interior; the ceramic
-        # inner lip is a hard boundary, so nothing may be drawn beyond it.
-        mm=msk[i0,:]*(1-fu)[:,None]+msk[i1,:]*fu[:,None]
-        mm=mm[:,i0]*(1-fu)[None,:]+mm[:,i1]*fu[None,:]
-        thr=.22
-        ax=np.linspace(self.pour_gx[0,0],self.pour_gx[0,-1],hh.shape[1]);gxx,gyy=np.meshgrid(ax,ax)
-        v=hh-thr
-        v[mm<.5]=-1.
-        c00=v[:-1,:-1];c10=v[:-1,1:];c11=v[1:,1:];c01=v[1:,:-1]
-        allin=(c00>0)&(c10>0)&(c11>0)&(c01>0);anyin=(c00>0)|(c10>0)|(c11>0)|(c01>0)
-        x00=gxx[:-1,:-1];x10=gxx[:-1,1:];x11=gxx[1:,1:];x01=gxx[1:,:-1]
-        y00=gyy[:-1,:-1];y10=gyy[:-1,1:];y11=gyy[1:,1:];y01=gyy[1:,:-1]
-        b00=bed[:-1,:-1];b10=bed[:-1,1:];b11=bed[1:,1:];b01=bed[1:,:-1]
-        def h_at(a,va,bb,vb):
-            u=np.clip(va/(va-vb+1e-12),0.,1.)
-            return a+u*(bb-a),u
-        verts=[];tris=[]
-        # full cells: two triangles, height from the interpolated field
-        r,c=np.nonzero(allin)
-        if len(r):
-            ids=len(verts)+np.arange(len(r)*4).reshape(-1,4)
-            xs=np.stack((x00[r,c],x10[r,c],x11[r,c],x01[r,c]),1).ravel()
-            ys=np.stack((y00[r,c],y10[r,c],y11[r,c],y01[r,c]),1).ravel()
-            zs=np.stack((b00[r,c]+hh[:-1,:-1][r,c],b10[r,c]+hh[:-1,1:][r,c],b11[r,c]+hh[1:,1:][r,c],b01[r,c]+hh[1:,:-1][r,c]),1).ravel()
-            verts.append(np.column_stack((xs,ys,zs)))
-            tris.extend(np.column_stack((ids[:,0],ids[:,1],ids[:,2])).tolist())
-            tris.extend(np.column_stack((ids[:,0],ids[:,2],ids[:,3])).tolist())
-        # boundary cells: Sutherland-Hodgman clip of the cell quad by v>0
-        r,c=np.nonzero(anyin&~allin)
-        corners=[('p',x00,y00,b00,hh[:-1,:-1]),('q',x10,y10,b10,hh[:-1,1:]),('r',x11,y11,b11,hh[1:,1:]),('s',x01,y01,b01,hh[1:,:-1])]
-        vs={'p':c00,'q':c10,'r':c11,'s':c01}
-        order='pqrs'
-        off=len(verts)
-        for j,k in zip(r.tolist(),c.tolist()):
-            poly=[]
-            for e in range(4):
-                a=order[e];bb=order[(e+1)%4]
-                pa=[x00[j,k],y00[j,k],b00[j,k]+hh[:-1,:-1][j,k],c00[j,k]] if a=='p' else [x10[j,k],y10[j,k],b10[j,k]+hh[:-1,1:][j,k],c10[j,k]] if a=='q' else [x11[j,k],y11[j,k],b11[j,k]+hh[1:,1:][j,k],c11[j,k]] if a=='r' else [x01[j,k],y01[j,k],b01[j,k]+hh[1:,:-1][j,k],c01[j,k]]
-                pb=[x00[j,k],y00[j,k],b00[j,k]+hh[:-1,:-1][j,k],c00[j,k]] if bb=='p' else [x10[j,k],y10[j,k],b10[j,k]+hh[:-1,1:][j,k],c10[j,k]] if bb=='q' else [x11[j,k],y11[j,k],b11[j,k]+hh[1:,1:][j,k],c11[j,k]] if bb=='r' else [x01[j,k],y01[j,k],b01[j,k]+hh[1:,:-1][j,k],c01[j,k]]
-                ia=pa[3]>0;ib=pb[3]>0
-                if ia:poly.append((pa[0],pa[1],pa[2]))
-                if ia!=ib:
-                    t=pa[3]/(pa[3]-pb[3]);poly.append((pa[0]+t*(pb[0]-pa[0]),pa[1]+t*(pb[1]-pa[1]),pa[2]+t*(pb[2]-pa[2])))
-            if len(poly)>=3:
-                base=off;verts.append(np.array(poly,dtype=float));off+=len(poly)
-                for q in range(1,len(poly)-1):tris.append([base,base+q,base+q+1])
-        world=np.vstack(verts) if verts else np.zeros((0,3))
-        faces=np.array(tris,dtype='i').reshape(-1)
-        M=np.array(self.pour_obj.matrix_basis)
-        world=world@M[:3,:3].T+M[:3,3]
-        self.pour_world=world;self.pour_M=np.array(M);nv=len(world)
-        if nv==0:
-            if len(self.pour_mesh.data.vertices):self.pour_mesh.data.clear_geometry()
-            return
         me=self.pour_mesh.data
-        if len(me.vertices)!=nv or len(me.loops)!=len(faces):
-            me.clear_geometry()
-            me.vertices.add(nv);me.loops.add(len(faces));me.polygons.add(len(faces)//3)
-            me.attributes['.corner_vert'].data.foreach_set('value',faces)
-            me.polygons.foreach_set('loop_start',np.arange(0,len(faces),3,dtype='i'))
-            me.polygons.foreach_set('use_smooth',np.ones(len(faces)//3,bool))
-            me.update(calc_edges=True)
-        me.vertices.foreach_set('co',np.ascontiguousarray(world,dtype='f').ravel())
-        me.update()
-    def pour_sync(self):
-        # Re-project the cached bowl surface after a viewport drag moved the
-        # bowl, so liquid never floats at the old transform.
-        ob=self.o.get('bowlwater')
-        if ob is None or getattr(self,'pour_world',None) is None or not len(ob.data.vertices):return
-        X=np.array(self.pour_world)
-        M=np.array(self.pour_obj.matrix_basis)
-        world=X@M[:3,:3].T+M[:3,3]
-        ob.data.vertices.foreach_set('co',np.ascontiguousarray(world,dtype='f').ravel())
-        ob.data.update()
-        self.pour_M=M.copy()
+        if not (self.pour_h>.085).any():
+            if len(me.vertices):me.clear_geometry()
+            self.pour_sig=None;return
+        # Keep a common vertex at each wet sample. Unlike disconnected quads,
+        # the contour now indexes the total vertex count, not the batch count.
+        if not hasattr(self,'pour_xy'):
+            n=self.pour_h.shape[0];axis=np.linspace(self.pour_gx[0,0],self.pour_gx[0,-1],2*n-1)
+            self.pour_xy=np.stack(np.meshgrid(axis,axis),axis=2).reshape(-1,2)
+            radius2=(self.pour_xy**2).sum(1)
+            rs=(BOWL_R**2+BOWL_DEPTH**2)/(2.*BOWL_DEPTH)
+            self.pour_floor=BOWL_FOOT+rs-np.sqrt(np.maximum(0.,rs**2-radius2))
+            self.pour_edge=BOWL_R-.25-np.sqrt(radius2)
+            self.pour_norm=np.maximum(.0001,soften(self.pour_mask.astype(float)))
+        bed=self.pour_floor
+        hd=np.minimum(self.pour_h,np.maximum(0.,self.pour_lip-self.pour_bed))
+        for _ in range(3):hd=soften(hd*self.pour_mask)/self.pour_norm
+        size=2*len(hd)-1
+        fine=np.empty((size,size))
+        fine[::2,::2]=hd
+        fine[1::2,::2]=(hd[1:]+hd[:-1])*.5
+        fine[:,1::2]=(fine[:,:-1:2]+fine[:,2::2])*.5
+        height=np.minimum(fine.ravel(),np.maximum(0.,self.pour_lip-bed))
+        signed=np.minimum(height-.18,self.pour_edge)
+        wet=(signed>0.).reshape(size,size)
+        if not wet.any():
+            if len(me.vertices):me.clear_geometry()
+            self.pour_sig=None;return
+        changed=not np.array_equal(wet,self.pour_sig)
+        if changed:
+            self.pour_sig=wet
+            self.pour_cells=clip_grid(wet)
+        inside,a,b,tri=self.pour_cells
+        weight=np.clip(signed[a]/(signed[a]-signed[b]),.002,.998)
+        xy=self.pour_xy
+        rim=xy[a]+(xy[b]-xy[a])*weight[:,None]
+        z=bed+height
+        top=np.r_[z[inside],z[a]+(z[b]-z[a])*weight]
+        local=np.column_stack((np.vstack((xy[inside],rim)),top))
+        m=np.asarray(self.pour_obj.matrix_basis)
+        world=local@m[:3,:3].T+m[:3,3]
+        if changed or len(me.vertices)!=len(world):publish_triangles(me,world,tri)
+        else:put(me,world)
     def pour_step(self,dt,mu,stick,solid):
         if not getattr(self,'pour_active',False):return
-        if dt>0. and self.pour_total>1e-6:
+        if dt>0. and self.gravity>0. and self.pour_total>1e-6:
             M=np.array(self.pour_obj.matrix_basis);R=M[:3,:3]
             # Gravity expressed in bowl-local axes: +x local tips down when R[2,0]<0.
-            g=self.gravity*self.density/9.81 if self.gravity>0. else 1.
+            g=self.gravity*self.density/9.81
             uz=R[2]   # world up direction per local axis: world z of local (x,y,z) = uz.xyz
             # Free-surface relaxation speed grows with gravity, shrinks with
             # viscosity and stops below the yield slope.
@@ -3189,7 +3409,7 @@ class Field(Runoff,SolidContact,WetContact,PalmContact,LiveContact,PalmBasin):
                     over=np.where(gate,np.maximum(0.,world-spill),0.)
                     # convert world height excess back to local height
                     give=np.where(abs(uz[2])>1e-4,over/np.maximum(1e-4,abs(uz[2])),over)
-                    frac=1.-math.exp(-ds*(45.+130.*max(0.,1.-mu)))
+                    frac=1.-math.exp(-ds*min(1.,math.sqrt(g))*(45.+130.*max(0.,1.-mu)))
                     # Soften the crest ends so the pouring arc closes smoothly.
                     taper=np.clip((reach_out-arc)/7.,0.,1.)
                     give=give*frac*taper
@@ -3218,22 +3438,23 @@ class Field(Runoff,SolidContact,WetContact,PalmContact,LiveContact,PalmBasin):
                             else:
                                 self.pour_h[self.pour_rim]+=give
             self.pour_total=float(self.pour_h.sum())*self.pour_area
-            self.pour_draw()
+        if self.drawing:self.pour_draw()
     def prewet(self,s):
         # Initial condition for gesture scenes: run the SAME incompressible spray solver
         # silently (no displayed nozzle) for PREWET_STEPS, then let poke/slap start on
         # the resulting wet surface. The pool, drops and dent remain live solver state.
         t=self.o['tube'];w=self.o['wrist'];tp=(tuple(t.location),tuple(t.rotation_euler),float(t['pressure']),float(t['rate']));wp=(tuple(w.location),tuple(w.rotation_euler),float(w['open']),float(w['grip']))
+        speed=s['flow_speed']
         try:
             w.location=(4.,-451.,236.);w['open']=1.
             for f in range(1,PREWET_STEPS+1):
                 x,y,z,pr=key_eval(TUBE_KEYS,f);rx,ry,rz=key_eval(TUBE_ROT_KEYS,f)
                 t.location=(x,y,z);t.rotation_euler=tuple(math.radians(k) for k in (rx,ry,rz));t['pressure']=float(pr);t['rate']=key_eval(RATE_KEYS,f)[0]
                 s['flow_speed']=.45 if f<=43 else 1.
-                self.update(s,1./24.)
+                self.update(s,1./24.,draw=False)
         finally:
             t.location=tp[0];t.rotation_euler=tp[1];t['pressure']=tp[2];t['rate']=tp[3];w.location=wp[0];w.rotation_euler=wp[1];w['open']=wp[2];w['grip']=wp[3]
-            s['flow_speed']=1.
+            s['flow_speed']=speed
     def mark(self,x,y,r,v,kind=0.):
         # Normalized footprint: one square millimetre per cell, heights in mm, volume in mm³.
         R=max(1.6,float(r));i=int(x)+CX;j=int(y)+CY;u=int(R)+2
@@ -3246,7 +3467,7 @@ class Field(Runoff,SolidContact,WetContact,PalmContact,LiveContact,PalmBasin):
             return (ys,xs,amount)
         self.out+=v;return None
     def pour(self,dt,mu):
-        t=self.o['tube'];p=vec(t.location);a=vec(t.rotation_euler.to_matrix())[:,2];force=sat(t['pressure']);bore=float(t['bore']);rate=float(t['rate'])*force*(bore/9.)**2
+        t=self.o['tube'];p,basis=self.local_pose(t);a=basis[:,2];force=sat(t['pressure']);bore=float(t['bore']);rate=float(t['rate'])*force*(bore/9.)**2
         for key in ['mouth','hole','thread0','thread1','thread2']:
             ob=self.o[key];factor=bore/9.
             if abs(ob.scale.x-factor)>.0001:ob.scale.x=ob.scale.y=factor
@@ -3294,6 +3515,7 @@ class Field(Runoff,SolidContact,WetContact,PalmContact,LiveContact,PalmBasin):
         np.clip(w,-.85,.85,out=w)
     def spread(self,dt,mu,stick,solid):
         if dt<=0.:return
+        if self.vessel:return self.spread_pool(dt,mu,stick,solid)
         h=self.h;mom=self.impact;residue=.022+stick*.17
         mom[(h<=residue)|self.blocked|~self.ok]=0.
         if not h.any():return
@@ -3312,19 +3534,26 @@ class Field(Runoff,SolidContact,WetContact,PalmContact,LiveContact,PalmBasin):
         # Time-based drag and substeps, independent of gravity and frame rate.
         if active:n=max(n,math.ceil(dt*96.))
         ds=dt/n;step=mobility*ds*24.;decay=math.exp(-ds*(4.8+54.*mu**1.5/self.density+66.*solid+3.*stick))
-        metric=np.maximum(.24,1.-(X*X+Y*Y)/RADIUS**2) if self.soft else None
+        # At most one grid edge is crossed in a flux pass. A halo of n+2
+        # makes cropping to the active film mathematically equivalent to
+        # integrating every dry cell, including when the runoff chart is hit.
+        j=np.flatnonzero(h.any(axis=1));i=np.flatnonzero(h.any(axis=0))
+        if not len(i) or not len(j):return
+        pad=n+2
+        roi=np.s_[max(0,j[0]-pad):j[-1]+pad+1,max(0,i[0]-pad):i[-1]+pad+1]
+        h=h[roi];mom=mom[roi];x=X[roi];y=Y[roi];bed=self.bed[roi]
+        blocked=self.blocked[roi];ok=self.ok[roi]
+        slopes=(np.diff(bed,axis=0),np.diff(bed,axis=1))
+        metric=np.maximum(.24,1.-(x*x+y*y)/RADIUS**2) if self.soft else None
         run=sat((.36-mu)/.36)**2*(1.-stick)*(1.-solid) if self.soft else 0.
         faces=((np.s_[:-1,:],np.s_[1:,:],1),(np.s_[:,:-1],np.s_[:,1:],0))
-        # A concave vessel (bowl) holds a flat pool. The soft ball is convex and
-        # keeps its pressure-driven film; the bowl uses a standing-wave solve.
-        vessel=bool(self.soft is None and self.vessel and not self.block_active)
         restricted=self.bounded or self.block_active
         if restricted:
-            cap=np.maximum(.09,self.column_gap-.112) if self.bounded else np.full_like(h,1.e4)
-            if self.bounded:np.minimum(cap,self.roof,out=cap)
-            if self.block_active:np.minimum(cap,self.block_floor-self.base-.14,out=cap)
+            cap=np.maximum(.09,self.column_gap[roi]-.112) if self.bounded else np.full_like(h,1.e4)
+            if self.bounded:np.minimum(cap,self.roof[roi],out=cap)
+            if self.block_active:np.minimum(cap,self.block_floor[roi]-self.base[roi]-.14,out=cap)
         for _ in range(n):
-            free=np.maximum(h-residue,0.);L=h+self.bed
+            free=np.maximum(h-residue,0.);L=h+bed
             drift=free*min(.0215,step*.215)
             if run:drift+=free*min(.047,step*.125)*run*free/(free+.24)
             if self.soft:drift*=metric
@@ -3334,31 +3563,22 @@ class Field(Runoff,SolidContact,WetContact,PalmContact,LiveContact,PalmBasin):
                 np.multiply(velocity,h[...,None],out=mom)
             outgoing=np.zeros_like(h);fluxes=[]
             if restricted:incoming=np.zeros_like(h)
-            for (l,r,k),slope in zip(faces,self.slopes):
+            for (l,r,k),slope in zip(faces,slopes):
                 delta=L[l]-L[r];source=np.where(delta>0.,free[l],free[r])
-                if vessel:
-                    # Flat free surface inside a vessel: liquid relaxes toward a
-                    # horizontal level. Yield stress holds a static slope, viscosity
-                    # sets the rate; the cavity wall is impermeable (cavity on both sides).
-                    dom=self.vessel_cell
-                    pair=dom[l]&dom[r]
-                    cfl=np.minimum(.22,(.04+1.30*math.exp(-3.3*mu))*ds*24.*gravity)
-                    flux=np.where(pair&(abs(delta)>yield_slope),np.sign(delta)*np.minimum(source*.42,np.maximum(abs(delta)-yield_slope,0.)*cfl),0.)
-                else:
-                    head=np.maximum(abs(delta)-yield_slope,0.)
-                    # Thin films retain viscosity-dependent drag. Apply the same
-                    # time scaling to pressure and drift, with no per-frame floor.
-                    depth=np.clip((source-4.)/14.,0.,1.)
-                    coef=np.minimum(.235,ds*24.*(relaxation+slump*depth))
-                    flux=np.sign(delta)*np.minimum(source*.42,head*coef)
-                    if self.soft:flux*=(0.35+0.65*(metric[l]+metric[r])*0.5)*(0.2400+0.7600*source/(source+.18))
-                    flux+=np.where(slope>0.,-drift[r],drift[l])*np.clip((abs(slope)-.012-solid*.46)*6.,0.,1.)
+                head=np.maximum(abs(delta)-yield_slope,0.)
+                # Thin films retain viscosity-dependent drag. Apply the same
+                # time scaling to pressure and drift, with no per-frame floor.
+                depth=np.clip((source-4.)/14.,0.,1.)
+                coef=np.minimum(.235,ds*24.*(relaxation+slump*depth))
+                flux=np.sign(delta)*np.minimum(source*.42,head*coef)
+                if self.soft:flux*=(0.35+0.65*(metric[l]+metric[r])*0.5)*(0.2400+0.7600*source/(source+.18))
+                flux+=np.where(slope>0.,-drift[r],drift[l])*np.clip((abs(slope)-.012-solid*.46)*6.,0.,1.)
                 if active:
                     # Upwind momentum crosses exactly the face crossed by the liquid.
                     u=velocity[:,:,k];adv=np.maximum(u[l],0.)*free[l]+np.minimum(u[r],0.)*free[r]
                     if self.soft:adv*=.5*(metric[l]+metric[r])
                     flux+=ds*adv
-                if self.block_active:flux[self.blocked[l]|self.blocked[r]]=0.
+                if self.block_active:flux[blocked[l]|blocked[r]]=0.
                 plus=np.maximum(flux,0.);minus=np.maximum(-flux,0.)
                 outgoing[l]+=plus;outgoing[r]+=minus
                 if restricted:incoming[r]+=plus;incoming[l]+=minus
@@ -3375,30 +3595,13 @@ class Field(Runoff,SolidContact,WetContact,PalmContact,LiveContact,PalmBasin):
                     for component in range(2):
                         u=velocity[:,:,component];p=mom[:,:,component]
                         transfer=flux*np.where(forward,u[l],u[r]);p[l]-=transfer;p[r]+=transfer
-            edge=~(self.vessel_cell if vessel else self.ok)
+            edge=~ok
             if h[edge].any():
-                if vessel:
-                    # A vessel wall reflects: liquid reaching the inner lip returns
-                    # to the film; nothing is stored on the rim crest.
-                    dom=self.vessel_cell;back=h[edge];h[edge]=0.;i=np.argwhere(edge)
-                    for (jj,ii),val in zip(i,back):
-                        jj=int(np.clip(jj,1,NY-2));ii=int(np.clip(ii,1,NX-2))
-                        for dj,di in ((1,0),(-1,0),(0,1),(0,-1)):
-                            if dom[jj+dj,ii+di]:h[jj+dj,ii+di]+=val;break
-                        else:self.out+=float(val)
-                else:
-                    self.leave_cap(X[edge],Y[edge],h[edge]);h[edge]=0.
+                self.leave_cap(x[edge],y[edge],h[edge]);h[edge]=0.
                 if active:mom[edge]=0.
-            # Liquid on the outer rim that reaches the work-area border has
-            # left the vessel; it is spill (counted in the ledger), not lost.
             border=float(h[0,:].sum()+h[-1,:].sum()+h[1:-1,0].sum()+h[1:-1,-1].sum())
             if border>0.:self.out+=border
             h[[0,-1],:]=0.;h[:,[0,-1]]=0.
-            if vessel and self.vessel_lip is not None:
-                # Brimful vessel: a wave pushed over the lip spills out (counted
-                # in the ledger) instead of standing up against the wall.
-                over=np.maximum(0.,h-self.vessel_lip)
-                if over.any():self.out+=float(over.sum());h-=over
             if active:mom*=decay;mom[h<=residue]=0.
     def compress_pads(self,pos,B,force,op,dt):
         # Match the evaluated shape keys exactly, BEFORE solving finger clearance.
@@ -3479,7 +3682,8 @@ class Field(Runoff,SolidContact,WetContact,PalmContact,LiveContact,PalmBasin):
         curl=(.44,.50,.36) if i in (0,1) else ((.48,.52,.38) if i==2 else (.52,.54,.40))
         return lerp(single,broad,op)+cup*np.array(curl)
     def fingers(self,dt,mu,stick):
-        w=self.o['wrist'];rig=self.o['rig'];B=vec(w.rotation_euler.to_matrix());pos=vec(w.location);rig.location=w.location;rig.rotation_euler=w.rotation_euler
+        w=self.o['wrist'];rig=self.o['rig'];pos,B=self.local_pose(w)
+        rig.location=w.location;rig.rotation_euler=w.rotation_euler
         force=sat(w['force']);op=sat(w['open']);self.contacts=0;self.tip=[];self.maxdepth=0.;self.drag=0.;self.bridges=0
         self.output[:]=self.bind;self.patch_size=self.touch_count=self.palm_nodes=0;self.fit_mm=0.;self.clearances.fill(10000.)
         self.compress_pads(pos,B,force,op,dt);self.thread_mm=0.
@@ -3537,8 +3741,10 @@ class Field(Runoff,SolidContact,WetContact,PalmContact,LiveContact,PalmBasin):
         self.skin_bounds(pos,B)
         if self.breakup is not None:self.slap(*self.breakup)
         self.solve_space(dt)
-    def update(self,s,dt):
+    def update(self,s,dt,draw=True):
         before=time.perf_counter()
+        self.drawing=draw
+        self.sync_domain()
         if self.style!=s['flow_style']:
             self.style=int(s['flow_style']);shade_fluid(self.mat,self.style)
         mu=min(MU_MAX,max(0.,float(s['flow_mu'])));stick=sat(s['flow_stick']);solid=sat(s['flow_yield'])
@@ -3553,20 +3759,20 @@ class Field(Runoff,SolidContact,WetContact,PalmContact,LiveContact,PalmBasin):
         active=self.soft is not None or self.vessel
         if active:
             w=self.o['wrist']
-            B=vec(w.rotation_euler.to_matrix())
-            self.hand_up=bool(-B[2,2]>.45 and w.location.z<340.)
-            self.bas_pose=vec(w.location),B
+            self.bas_pose=self.local_pose(w)
+            self.hand_up=bool(-w.rotation_euler.to_matrix()[2][2]>.45 and self.bas_pose[0][2]<340.)
         vessel_only=self.vessel and self.soft is None
         if vessel_only:
             # The hand settles against the bowl first; the scoop then measures
             # the standing pool against the hand's actual resting position.
             self.spread(dt,mu,stick,solid);self.wet_begin();self.fingers(dt,mu,stick)
             if self.hand_up:
-                self.bas_pose=vec(self.o['rig'].location),self.bas_pose[1]
+                self.bas_pose=self.local_pose(self.o['rig'])
                 self.basin_sample()
                 self.basin_unload();self.basin_scoop(dt,mu,stick)
-                self.bas_pose=vec(self.o['wrist'].location),self.bas_pose[1]
+                self.bas_pose=self.local_pose(self.o['wrist'])
             self.pour(dt,mu)
+            if dt>0.:self.trim_pool()
             if self.basin and not self.hand_up:self.basin_step(dt,mu,stick,solid)
         else:
             if active and self.hand_up:
@@ -3582,19 +3788,19 @@ class Field(Runoff,SolidContact,WetContact,PalmContact,LiveContact,PalmBasin):
         self.surface_waves(dt,mu)
         if getattr(self,'pour_active',False):
             self.pour_step(dt,mu,stick,solid)
-            if self.pour_h.max()>.10 and not np.array_equal(np.array(self.pour_obj.matrix_basis),getattr(self,'pour_M',None)):self.pour_sync()
         self.before_weld=None
-        t=self.o['tube'];self.jet.prepare_streams(self,vec(t.location),float(t['pressure']),mu)
-        build_film(self)
-        # Draw after contact exchange so source-owned slap parcels and their
-        # unified strand/spray representation appear in the same completed step.
-        if self.basin or self.basin_shown:self.basin_draw()
-        self.jet.draw(self,mu)
+        t=self.o['tube'];self.jet.prepare_streams(self,self.local_point(t.location),float(t['pressure']),mu)
+        if draw:
+            build_film(self)
+            if self.basin or self.basin_shown:self.basin_draw()
+            self.jet.draw(self,mu)
+        elif self.links.any() or self.held.any():
+            build_film(self)
         self.elapsed+=dt;self.ms=(time.perf_counter()-before)*1000
 
 # Six colored liquids share every input track. Only the nozzle, wrist and input
 # sliders receive keyframes; fingers, pads, ball, drops and liquid films are outputs.
-GESTURES=('斜向喷溅','单指戳压','拍压握揉','掌接竖流')
+GESTURES=('斜向喷溅','单指戳压','拍压握揉','掌接竖流','单掌拍打')
 REEL=tuple((fluid,0) for fluid in range(6))
 
 def phase(kind,i):
@@ -3680,6 +3886,16 @@ PADSOFT_KEYS={0:[(1,.88),(144,.88)],
               2:[(1,.88),(58,.88),(68,.90),(76,.93),(110,.93),(118,.89),(128,.88),(144,.88)],
               3:[(1,.88),(144,.88)]}
 
+# A separate open-palm strike. It has no grip keys or lateral rub.
+MOTIONS+=([(1,0,-451,236,0,0,0),(36,0,-451,236,0,0,0),
+           (48,0,-165,226,2,0,0),(56,0,-69,223,6,0,0),
+           (61,0,-69,196,4,0,0),(65,0,-69,146,2,0,0),
+           (69,0,-69,150,2,0,0),(78,0,-69,214,4,0,0),
+           (96,0,-260,246,0,0,0),(108,0,-451,236,0,0,0),
+           (144,0,-451,236,0,0,0)],)
+GRIP_KEYS[4]=[(1,0.),(144,0.)]
+FORCE_KEYS[4]=[(1,.74),(56,.76),(65,.98),(78,.25),(144,.25)]
+PADSOFT_KEYS[4]=[(1,.88),(65,.92),(144,.88)]
 # Vertical-pour chapter (kind 3): nozzle straight above the upturned palm.
 TUBE_UP_KEYS=[(1,0,0,302,0),(18,0,0,302,0),(21,0,0,302,.42),(24,0,0,301,.84),
               (35,0,0,298,.90),(45,0,0,296,.86),(53,0,0,295,0.),
@@ -3752,8 +3968,9 @@ def animate(s,t,w,solo=None):
             t.location=TUBE_PARK;t.rotation_euler=(0.,0.,0.);t['pressure']=0.
             t.keyframe_insert('location',frame=start+1);t.keyframe_insert('rotation_euler',frame=start+1);t.keyframe_insert('["pressure"]',frame=start+1)
             markers=[(14,'预湿完成'),(38,'手入画'),(69,'戳压'),(80,'戳住转圈'),(124,'手离画')] if kind==1 else [(14,'预湿完成'),(38,'手入画'),(64,'拍下'),(82,'抓住揉动'),(126,'抬手拉丝'),(139,'手离画')]
+            if kind==4:markers=[(14,'预湿完成'),(38,'手靠近'),(65,'单掌拍下'),(78,'抬手')]
         for f,tag in markers:s.timeline_markers.new(tag,frame=start+f)
-        w['open']=float(kind in (2,3));w.keyframe_insert('["open"]',frame=start+1)
+        w['open']=float(kind in (2,3,4));w.keyframe_insert('["open"]',frame=start+1)
         for f,g in GRIP_KEYS[kind]:
             w['grip']=float(g);w.keyframe_insert('["grip"]',frame=start+f)
         for f,v in FORCE_KEYS[kind]:
@@ -3791,62 +4008,376 @@ def signature(s,o):
     t=o['tube'];w=o['wrist'];b=o.get('bowl')
     return (s.frame_current,*obstacle_stamp(s.get('flow_obstacle')),*t.location,*t.rotation_euler,t['pressure'],t['bore'],t['rate'],*w.location,*w.rotation_euler,w['force'],w['open'],w['pad_soft'],w.get('grip',0.),w.get('cup',0.),*( (*b.location,*b.rotation_euler) if b is not None else () ),*(s[k] for k in LIQUID_INPUTS),s['flow_gravity'],s['flow_splash'],s['flow_speed'],s['ball_soft'],s['ball_load'],s['ball_kick'],s['ball_damp'],s['ball_round'])
 
+# Numeric checkpoints live in the .blend file. Decode data only, never code or
+# pickle. No object pointers or paths are carried across load/undo boundaries.
+import base64
+import json
+import zlib
+from collections import OrderedDict
+
+_SNAPSHOT='_touchlab_flow_110'
+_LIMIT=32*1024*1024
+# Exclude references to RNA, BVHs, rest geometry and transient visual buffers.
+_HISTORY="""h wrap wave wave_v impact capacity held lag squeeze age links anchor
+    bind_at prev_skin prev_pin grip strain recoil patch_area flow_axis drained pulls
+    pads palm_origin palm_press palm_gap palm_work palm_wet palm_pick hand_up
+    slap_drops slap_volume slap_source_volume cooldown touch_count fit_mm patch_size
+    wet_area wet_mm traction pad_settled bridges thread_mm ruptures out total pick
+    give elapsed pulse wrap_in wrap_shed wrap_drops shell_hit shell_last
+    redistributed block_loc basin basin_in basin_out basin_peak basin_drops
+    basin_shown gap_vol gap_landed bas_h outlets pool_spill pour_h pour_total
+    pour_peak pour_out gravity density string aim mu solid adhesion contacts maxdepth
+    palm_nodes ms""".split()
+_JET="""pressure shock last ends runoff_root runoff_tick runoff_id tick delta emitted
+    bounced landed recovered shed peak neck caught solid_hits skin_hits drop_merges
+    stream_merges stream_gain""".split()
+_SOFT="""depth vel dent pad impulse offset drift shell_momentum shell_axis last_basis
+    relax_pad active peak hit load pad_depth contacts speed ready palm_force squash
+    rate radial az side_depth side_rate shell_loaded gain damping kick mass density
+    wet_pressure""".split()
+
+def _encode(x,budget=None):
+    if isinstance(x,np.ndarray):
+        if budget is not None:
+            budget[0]+=x.nbytes
+            return x.copy()
+        a=np.ascontiguousarray(x)
+        if a.dtype.str not in ('<f8','<f4','<i4','<i8','|b1') or not np.isfinite(a).all():
+            raise ValueError('无法保存非有限数值')
+        return {'a':base64.b64encode(a).decode('ascii'),'s':a.shape,'t':a.dtype.str}
+    if isinstance(x,np.generic):return x.item()
+    if isinstance(x,dict):return {'d':[(_encode(k,budget),_encode(v,budget)) for k,v in x.items()]}
+    if isinstance(x,tuple):return {'tup':[_encode(k,budget) for k in x]}
+    if isinstance(x,list):return [_encode(k,budget) for k in x]
+    return x
+
+def _decode(x):
+    if isinstance(x,np.ndarray):return x.copy()
+    if isinstance(x,list):return [_decode(k) for k in x]
+    if not isinstance(x,dict):
+        if isinstance(x,float) and not math.isfinite(x):raise ValueError('无效数值')
+        return x
+    if 'd' in x:return {_decode(k):_decode(v) for k,v in x['d']}
+    if 'tup' in x:return tuple(_decode(k) for k in x['tup'])
+    typ=x['t'];shape=x['s']
+    if typ not in ('<f8','<f4','<i4','<i8','|b1') or not 1<=len(shape)<=3:
+        raise ValueError('不支持的缓存字段')
+    if not all(isinstance(i,int) and 0<=i<=200000 for i in shape):
+        raise ValueError('缓存尺寸异常')
+    a=np.frombuffer(base64.b64decode(x['a'],validate=True),dtype=typ).reshape(shape)
+    if not np.isfinite(a).all():raise ValueError('缓存含无效数值')
+    return a.copy()
+
+def _fields(obj,keys,budget):
+    return {k:_encode(getattr(obj,k),budget) for k in keys if hasattr(obj,k)}
+
+def _store_state(v,*,memory=False):
+    budget=[16384] if memory else None
+    jet=v.jet
+    data={'v':1,'frame':v.frame,'mode':[v.vessel,v.pour_active,v.soft is not None],
+          'state':_fields(v,_HISTORY,budget),'jet':_fields(jet,_JET,budget),'rng':jet.rng.bit_generator.state,
+          'drops':[_encode([*item,item.source,item.tick,item.dt],budget) for item in jet.items]}
+    if hasattr(v,'_digits'):
+        data['basin']=[_encode((v._digits[i][0],v._digits[i][2][0]),budget) for i in range(6)]
+    if v.soft:data['soft']=_fields(v.soft,_SOFT,budget)
+    if memory:return budget[0],data
+    raw=json.dumps(data,allow_nan=False,separators=(',',':')).encode('ascii')
+    if len(raw)>_LIMIT:raise ValueError('模拟状态过大，无法写入检查点')
+    return base64.b64encode(zlib.compress(raw,2)).decode('ascii')
+
+def _read_state(blob):
+    if not isinstance(blob,str) or len(blob)>2*_LIMIT:raise ValueError('检查点无效')
+    stream=zlib.decompressobj()
+    raw=stream.decompress(base64.b64decode(blob,validate=True),_LIMIT+1)
+    if not stream.eof or len(raw)>_LIMIT:raise ValueError('检查点不完整')
+    data=json.loads(raw)
+    if data['v']!=1 or len(data['drops'])>MAX_DROPS:raise ValueError('检查点版本不匹配')
+    return data
+
+def _apply_fields(obj,data,keys):
+    for k in keys:
+        if k not in data:continue
+        value=_decode(data[k]);old=getattr(obj,k,None)
+        if isinstance(old,np.ndarray) and (not isinstance(value,np.ndarray) or old.shape!=value.shape):
+            raise ValueError('检查点尺寸不匹配 '+k)
+        if isinstance(old,list) and (not isinstance(value,list) or len(value)!=len(old)):
+            raise ValueError('检查点数量不匹配 '+k)
+        setattr(obj,k,value)
+
+def _restore_state(s,data):
+    v=Field(s,restoring=True)
+    if data['mode']!=[v.vessel,v.pour_active,v.soft is not None]:raise ValueError('接收面已变化')
+    _apply_fields(v,data['state'],_HISTORY)
+    if v.soft:
+        _apply_fields(v.soft,data['soft'],_SOFT)
+        e=v.soft
+        roof=e.az*(1.+np.sqrt(np.maximum(0.,1.-RHO2/(RADIUS*e.radial)**2)))
+        v.base[:]=np.where(v.ok,roof-e.dent,v.rest);v.bed[:]=np.where(v.ok,v.base,-40.)
+        v.slopes=(np.diff(v.bed,axis=0),np.diff(v.bed,axis=1))
+        e.xyz[:]=getpts(e.ball.data)
+    if 'basin' in data:
+        v._digits={}
+        if len(data['basin'])!=6:raise ValueError('掌心数据不完整')
+        for i,pair in enumerate(data['basin']):v._cache_digit(i,*_decode(pair))
+        v._assemble_digits()
+    jet=v.jet;_apply_fields(jet,data['jet'],_JET);jet._field=v
+    jet.rng.bit_generator.state=data['rng']
+    for row in data['drops']:
+        d=_decode(row)
+        if len(d)!=9 or d[0].shape!=(3,) or d[1].shape!=(3,) or d[2]<0.:raise ValueError('飞滴缓存异常')
+        p=WaterPacket(d[:6]);p.source,p.tick,p.dt=d[6:];jet.items.append(p)
+    accounted=v.h.sum()+v.wrap.sum()+v.held.sum()+v.basin+v.out+jet.volume+getattr(v,'pour_total',0.)
+    if abs(accounted-v.total)>.01 or min(v.total,v.h.min(),v.held.min())<-.001:
+        raise ValueError('检查点液量校验失败')
+    v.frame=int(data['frame']);v.last=time.perf_counter()
+    v.sig=signature(s,v.o);v.bas_pose=v.local_pose(v.o['wrist'])
+    v.style=int(s['flow_style']);v.bulk=v.h
+    return v
+
+def _persistent_sig(sig):
+    # Blender object pointers are process-local. Omit them for obstacle scenes.
+    return tuple(round(float(x),5) for x in (sig[:1]+sig[3:] if len(sig)>45 else sig))
+
+def _key(s,sig):
+    return (s.session_uid,int(s.get('_flow_edit',0)),_persistent_sig(sig))
+
+_undo_cache=OrderedDict()
+def _remember(s,v):
+    if v is None or v.sig is None or v.frame is None or s.get('flow_demo'):return
+    k=_key(s,v.sig)
+    _undo_cache[k]=_store_state(v,memory=True);_undo_cache.move_to_end(k)
+    while len(_undo_cache)>32 or sum(x[0] for x in _undo_cache.values())>64*1024*1024:
+        _undo_cache.popitem(last=False)
+
+def _stash(s,v):
+    if v.frame is None or v.sig is None:return
+    blob=_store_state(v)
+    s[_SNAPSHOT]=blob
+    s[_SNAPSHOT+'_sig']=json.dumps(_persistent_sig(v.sig),separators=(',',':'))
+
+def _restore(s,o,undo=False):
+    sig=signature(s,o)
+    blob=_undo_cache.get(_key(s,sig)) if undo else None
+    if not blob and _SNAPSHOT in s:
+        if tuple(json.loads(s.get(_SNAPSHOT+'_sig','[]')))==_persistent_sig(sig):
+            blob=s[_SNAPSHOT]
+    if blob:
+        data=blob[1] if isinstance(blob,tuple) else _read_state(blob)
+        if data['frame']==s.frame_current:return _restore_state(s,data)
+    return None
+_errors={};_rendering=set();_undoing=False;_needs_restore=set()
+_REQUIRED=('wrist','tube','rig','hand','film','support','ball','spray','palmwater','strand','sleeve')
+def _prune():
+    alive={sc.as_pointer() for sc in bpy.data.scenes if sc.get('ballflow_ready')}
+    for cache in (_states,_errors):
+        for k in cache.keys()-alive:cache.pop(k,None)
+    _rendering.intersection_update(alive)
+    _needs_restore.intersection_update(alive)
+    uids={sc.session_uid for sc in bpy.data.scenes}
+    for key in tuple(_undo_cache):
+        if key[0] not in uids:_undo_cache.pop(key,None)
+
+def _input_refs(s):
+    o=roles(s)
+    missing=[k for k in _REQUIRED if k not in o]
+    if missing:raise ValueError('缺少 Flow 对象，请撤销删除：'+', '.join(missing))
+    for k,v in {'open':0.,'grip':0.,'force':.82,'pad_soft':.88,'cup':0.}.items():
+        if k not in o['wrist']:prop(o['wrist'],k,v,0.,1.,'手部输入')
+    return o
+
+def _curves(s,o):
+    for ob,paths in input_paths(s,o):
+        ad=ob.animation_data
+        if not ad or not ad.action:continue
+        action=ad.action
+        if action.is_action_layered:
+            slot=ad.action_slot
+            if not slot:continue
+            curves=[fc for layer in action.layers for strip in layer.strips
+                    if hasattr(strip,'channelbag') and (bag:=strip.channelbag(slot)) for fc in bag.fcurves]
+        else:curves=action.fcurves
+        for fc in curves:
+            path=fc.data_path
+            if path not in paths or fc.mute or (fc.group and fc.group.mute):continue
+            if path.startswith('['):
+                k=path[2:-2]
+                yield ob,k,None,fc,ob[k]
+            else:
+                i=fc.array_index
+                yield ob,path,i,fc,getattr(ob,path)[i]
+
+def _sample(tracks,frame=None):
+    for ob,k,i,fc,prior in tracks:
+        value=prior if frame is None else fc.evaluate(frame)
+        if i is None:
+            ob[k]=int(round(value)) if k=='flow_style' else value
+        else:getattr(ob,k)[i]=value
+
+def _start(s,frame):
+    period=max(1,int(s.get('pulse_period',STEPS)))
+    if s.get('flow_demo'):return 1+((frame-1)//period)*period
+    return min(frame,s.frame_start,int(s.get("flow_start",1)))
+
+def _replay(s,o,frame,tracks,previous=None):
+    """Replay inputs only. Do not recursively invoke scene.frame_set()."""
+    start=_start(s,frame)
+    dt=s.render.fps_base/s.render.fps
+    # A forward skip continues from the exact previous simulation, including
+    # any unkeyed material the user poured before the jump.
+    if previous is not None and start<=previous.frame<frame:
+        v=previous;begin=previous.frame+1
+    else:
+        v=None;begin=start
+    try:
+        for f in range(begin,frame):
+            _sample(tracks,f)
+            if v is None:v=Field(s)
+            v.update(s,0. if f==start else dt,draw=False)
+            v.frame=f
+    finally:
+        _sample(tracks)
+    if v is None:v=Field(s)
+    v.update(s,0. if frame==start else dt)
+    return v
+
+def _invalidate(s):
+    key=s.as_pointer()
+    _remember(s,_states.pop(key,None))
+    s['_flow_edit']=int(s.get('_flow_edit',0))+1
+    for prop_name in (_SNAPSHOT,_SNAPSHOT+'_sig'):
+        if prop_name in s:del s[prop_name]
+
 def reset(s):
-    _states.pop(s.as_pointer(),None)
-    enabled=s.get('flow_enabled');s['flow_enabled']=True
-    try:return tick(s)
-    finally:s['flow_enabled']=enabled
+    _invalidate(s)
+    return tick(s,force='start')
+
+def rebuild(s):
+    _invalidate(s)
+    return tick(s,force='rebuild')
 
 def realtime(s):return not s.get('flow_demo') and s.get('flow_live',True)
-def tick(s,clock=False):
+
+def tick(s,clock=False,force=None):
     global _lock,_error,_last_draw
-    if _lock or not s or not s.get('ballflow_ready') or not s.get('flow_enabled'):return
+    if _lock or _undoing or not s or not s.get('ballflow_ready'):return
+    if s.get('tl_fixed_v24') or s.get('tl_blocks_v29'):return
+    key=s.as_pointer()
+    if key in _rendering and force!='render':return
+    if not s.get('flow_enabled') and not force:return _states.get(key)
     _lock=True
     try:
-        key=s.as_pointer();state=_states.get(key);now=time.perf_counter()
-        if state is None:state=_states[key]=Field(s)
-        fr=s.frame_current;change=fr-state.frame if state.frame is not None else 0
-        period=max(1,int(s.get('pulse_period',STEPS)))
-        if change<0 or (change and s.get('flow_demo') and (fr-1)//period!=(state.frame-1)//period):state=_states[key]=Field(s);change=0
-        sig=signature(s,state.o);delta=now-state.last
-        if sig==state.sig and not (clock and delta>=.032):return state
-        if s.get('flow_demo') and change==0 and sig==state.sig:return state
-        if change:dt=min(4,change)*s.render.fps_base/s.render.fps
-        elif state.sig is None:dt=0.
-        elif not realtime(s):dt=0.
-        elif clock:dt=min(.07,delta)
-        else:dt=min(.045,delta)
-        if clock and state.total<=0 and state.o['tube']['pressure']<=0 and sig==state.sig:
-            if not state.palm_press and not state.squeeze.any() and (not state.soft or not state.soft.active):return state
-            if state.pad_settled and (not state.soft or (state.soft.speed<.002 and (state.soft.contacts or state.soft.palm_force))):return state
-        if state.pulse>0.:
-            # The one-shot button is a live input, not an animation curve on the output.
-            if not realtime(s) or state.o['tube']['pressure']<.999:state.pulse=0.
-            else:
-                state.pulse=max(0.,state.pulse-dt*sat(s['flow_speed']))
-                if state.pulse==0.:
-                    state.o['tube']['pressure']=0.;state.o['tube'].update_tag();sig=signature(s,state.o)
-        state.update(s,dt);state.frame=fr;state.sig=sig;state.last=now;_error=''
-        if not bpy.app.background and (change or now-_last_draw>.075):
+        state=_states.get(key);now=time.perf_counter();fr=s.frame_current
+        o=_input_refs(s)
+        if state is not None and any(o.get(k)!=state.o.get(k) for k in _REQUIRED):
+            _states.pop(key,None);state=None
+        tracks=None
+        if force in ('render','rebuild'):
+            _sample(tuple(_curves(s,o)),fr)
+            # Re-snapshot the destination, not the previous frame, before pre-roll.
+            tracks=tuple(_curves(s,o))
+        sig=signature(s,o)
+        if state is None and force not in ('start','rebuild'):
+            try:
+                state=_restore(s,o,key in _needs_restore)
+            except (KeyError,IndexError,ValueError,TypeError,OverflowError,AttributeError,zlib.error) as exc:
+                print('TouchLab: 无法读取检查点，将从输入重算',exc)
+                state=None
+            _needs_restore.discard(key)
+            if state is not None:
+                _states[key]=state;_error='';_errors.pop(key,None)
+                return state
+        if state is not None and state.sig==sig and not (clock and now-state.last>=.032):
+            _error='';_errors.pop(key,None)
+            return state
+        change=fr-state.frame if state is not None and state.frame is not None else 0
+        jump=state is None or change<0 or change>1 or (change and _start(s,fr)!=_start(s,state.frame))
+        if force=='start':
+            state=Field(s);state.update(s,0.)
+        elif jump:
+            if tracks is None:tracks=tuple(_curves(s,o))
+            state=_replay(s,o,fr,tracks,state if change>1 else None)
+        else:
+            if not change and state.sig and state.sig!=sig and not bpy.app.background:
+                _remember(s,state)
+            if change:dt=s.render.fps_base/s.render.fps
+            elif not realtime(s):dt=0.
+            else:dt=max(0.,min(.07 if clock else .045,now-state.last))
+            if clock and state.total<=0 and o['tube']['pressure']<=0 and sig==state.sig:
+                if not state.palm_press and not state.squeeze.any() and (not state.soft or not state.soft.active):return state
+                if state.pad_settled and (not state.soft or (state.soft.speed<.002 and (state.soft.contacts or state.soft.palm_force))):return state
+            if state.pulse>0.:
+                if not realtime(s) or o['tube']['pressure']<.999:state.pulse=0.
+                else:
+                    state.pulse=max(0.,state.pulse-dt*sat(s['flow_speed']))
+                    if state.pulse==0.:
+                        o['tube']['pressure']=0.;o['tube'].update_tag()
+            state.update(s,dt)
+        state.frame=fr;state.sig=signature(s,state.o);state.last=now
+        _states[key]=state;_errors.pop(key,None);_error=''
+        if not bpy.app.background and force!='render' and (change or now-_last_draw>.075):
             _last_draw=now
             for win in bpy.context.window_manager.windows:
                 for area in win.screen.areas:
                     if area.type=='VIEW_3D':area.tag_redraw()
         return state
-    except (ReferenceError,KeyError,RuntimeError,ValueError,AttributeError,IndexError,TypeError) as exc:
-        if str(exc)!=_error:traceback.print_exc()
-        _error=str(exc);_states.pop(s.as_pointer(),None)
+    except (ReferenceError,KeyError,RuntimeError,ValueError,AttributeError,IndexError,TypeError,ArithmeticError) as exc:
+        if str(exc)!=_errors.get(key):traceback.print_exc()
+        _errors[key]=_error=str(exc)
+        if isinstance(exc,ReferenceError):_states.pop(key,None)
     finally:_lock=False
-
 @persistent
-def _graph(s,dg=None):tick(s)
+def _graph(s,dg=None):
+    if _lock or _undoing or (dg is not None and dg.mode!='VIEWPORT'):return
+    _prune();tick(s)
 @persistent
-def _frame(s,dg=None):tick(s)
+def _frame(s,dg=None):
+    if not _lock and not _undoing and (dg is None or dg.mode=='VIEWPORT'):
+        _prune();tick(s)
 @persistent
-def _forget(*args):_states.clear()
+def _render_init(s,*args):
+    if s.get('ballflow_ready') and s.get('flow_enabled'):
+        _rendering.add(s.as_pointer())
+@persistent
+def _before_frame(s,*args):
+    if s.as_pointer() in _rendering:tick(s,force='render')
+@persistent
+def _render_end(s,*args):_rendering.discard(s.as_pointer())
+@persistent
+def _save(*args):
+    global _lock
+    if _lock:return
+    _lock=True
+    try:
+        for s in getattr(bpy.data,'scenes',()):
+            v=_states.get(s.as_pointer())
+            if v is not None and s.get('ballflow_ready'):
+                try:_stash(s,v)
+                except (TypeError,ValueError,RuntimeError,ReferenceError) as exc:
+                    _errors[s.as_pointer()]='保存检查点失败 '+str(exc);traceback.print_exc()
+    finally:_lock=False
+@persistent
+def _forget(*args):
+    global _error,_undoing
+    _states.clear();_errors.clear();_rendering.clear();_needs_restore.clear();_undo_cache.clear()
+    _error='';_undoing=False
+@persistent
+def _undo_pre(*args):
+    global _undoing
+    _undoing=True
+    for s in bpy.data.scenes:
+        _remember(s,_states.get(s.as_pointer()))
+@persistent
+def _undo_post(*args):
+    global _undoing,_error
+    _undoing=False;_states.clear();_errors.clear();_error=''
+    _needs_restore.update(s.as_pointer() for s in bpy.data.scenes if s.get('ballflow_ready'))
+    _prune()
+    tick(bpy.context.scene)
 def _timer():
     c=bpy.context
-    if c.scene and c.scene.get('ballflow_ready') and not (c.screen and c.screen.is_animation_playing) and realtime(c.scene):tick(c.scene,True)
+    if not _lock and not _undoing and not _rendering:
+        _prune()
+        if c.scene and c.scene.get('ballflow_ready') and not (c.screen and c.screen.is_animation_playing) and realtime(c.scene):tick(c.scene,True)
     return .035
 
 def stage(s,context,demo,solo=None,bowl_ready=False):
@@ -3868,7 +4399,8 @@ def stage(s,context,demo,solo=None,bowl_ready=False):
         prop(s,'ball_load',1.00,0.,2.,'积液重量带来的持续形变，随重力和液体分布改变')
         prop(s,'ball_round',.90,0.,1.,'边缘平滑只影响显示，不改变模拟液量')
         s['flow_external']=False
-        s['flow_enabled']=True;s['flow_demo']=demo;s['flow_live']=not demo;s['flow_label']='蜂蜜';s['flow_style']=3;s['flow_solo']=-1 if not solo else int(solo[0]);s['flow_prewet']=1 if (demo and solo is None and int(s.get('flow_compare',-1)) in (1,2)) else 0;preset(s,3)
+        s['flow_enabled']=True;s['flow_demo']=demo;s['flow_live']=not demo;s['flow_label']='蜂蜜';s['flow_style']=3;s['flow_solo']=-1 if not solo else int(solo[0]);s['flow_prewet']=1 if (demo and (int(solo[0]) if solo else int(s.get('flow_compare',-1))) in (1,2,4)) else 0;preset(s,3)
+        s['flow_start']=s.frame_start
         receiver(s);t=tube(s);w=hand(s,context);w.location=(7,-306,215);t.location=(-32,-5,193);cam=object_for(s,'camera','Flow / Fixed',bpy.data.cameras.new('Flow / Fixed'))
         cam.data.type='ORTHO';cam.data.ortho_scale=306;cam.data.clip_end=3000;v=Vector((-.95,.63,.67));cam.location=Vector((0,0,115))+v.normalized()*740;cam.rotation_euler=(-v).to_track_quat('-Z','Y').to_euler();s.camera=cam;cam.data.passepartout_alpha=.25
         setup_fluid(s)
@@ -3889,7 +4421,8 @@ def capture_receiver(context,ob):
         p,n,_,_=tree.ray_cast((float(x),float(y),250.),(0,0,-1),248.)
         if p is not None:height[k]=p.z
     if (height>0).sum()<100:raise ValueError('物体需覆盖工作区 XY，且位于 Z 2–250 mm')
-    o=roles(s);support=GRID.copy();support[:,2]=height;put(o['support'].data,support);o['ball'].hide_viewport=o['ball'].hide_render=True;s['flow_external']=True;reset(s)
+    o=roles(s);write_support(o,height);o['ball'].hide_viewport=o['ball'].hide_render=True
+    switch_receiver(s,o,external=True);reset(s)
 
 BOWL_PREFILL=600000.
 BOWL_POUR=(600000.,600000.,600000.,600000.,600000.,600000.)
@@ -3984,7 +4517,7 @@ def stage_bowl(s,context,kind):
         bowl_ob.location=(-12.,0.,236.);bowl_ob.rotation_euler=(0.,math.radians(-84),0.)
     else:
         s['flow_prefill']=BOWL_PREFILL;s['flow_vessel']=1
-        bowl_ob.location=(0.,0.,0.);bowl_ob.rotation_euler=(0.,0.,0.);capture_receiver(context,bowl_ob)
+        bowl_ob.location=(0.,0.,0.);bowl_ob.rotation_euler=(0.,0.,0.);setup_bowl(s,o)
     s['flow_demo']=True;s['flow_live']=False;s['flow_bowl_kind']=int(kind);s['flow_compare']=4+int(kind)
     s.frame_start=1;s.frame_end=STEPS*6;s['pulse_period']=STEPS
     cam=s.camera;cam.data.type='ORTHO';cam.data.ortho_scale=(430. if kind==0 else 455. if kind==1 else 410.);cam.data.clip_end=3000
@@ -3992,7 +4525,7 @@ def stage_bowl(s,context,kind):
     v=Vector((-.92,.60,.62));cam.location=Vector(look)+v.normalized()*760;cam.rotation_euler=(-v).to_track_quat('-Z','Y').to_euler();cam.data.passepartout_alpha=.25
     t=o['tube'];w=o['wrist'];t['pressure']=0.
     # A first silent tick lets the finger solver produce the rest tip offsets.
-    reset(s);s.frame_set(1);context.view_layer.update()
+    s.frame_set(1);context.view_layer.update()
     animate_bowl(s,t,w,bowl_ob,kind)
     s.frame_set(1);context.view_layer.update();reset(s);return s
 def stage_bowl_manual(s,context):
@@ -4002,7 +4535,7 @@ def stage_bowl_manual(s,context):
     stage(s,context,False,bowl_ready=True)
     o=roles(s);bowl_ob=bowl(s);o['bowl']=bowl_ob
     s['flow_prefill']=BOWL_PREFILL;s['flow_vessel']=1;s['flow_bowl_kind']=0;s['flow_compare']=-1
-    bowl_ob.location=(0.,0.,0.);bowl_ob.rotation_euler=(0.,0.,0.);capture_receiver(context,bowl_ob)
+    bowl_ob.location=(0.,0.,0.);bowl_ob.rotation_euler=(0.,0.,0.);setup_bowl(s,o)
     s.frame_end=480;s['flow_demo']=False;s['flow_live']=True
     cam=s.camera;cam.data.type='ORTHO';cam.data.ortho_scale=430.;cam.data.clip_end=3000
     v=Vector((-.92,.60,.62));cam.location=Vector((0.,0.,118.))+v.normalized()*760;cam.rotation_euler=(-v).to_track_quat('-Z','Y').to_euler();cam.data.passepartout_alpha=.25
@@ -4010,11 +4543,35 @@ def stage_bowl_manual(s,context):
     w.location=(-20.,-117.,160.);w.rotation_euler=(math.radians(-30.),0.,0.);w['open']=0.;w['force']=.82;w['pad_soft']=.88;w['grip']=0.;w['cup']=0.
     s.frame_set(1);context.view_layer.update();reset(s);return s
 
+_FIELDS=(*LIQUID_INPUTS,'flow_gravity','flow_splash','flow_speed',
+         'ball_soft','ball_kick','ball_load','ball_damp','ball_round')
+_CONTROL_FIELDS={'wrist':('force','open','pad_soft','grip','cup'),
+                 'tube':('pressure','rate','bore'),'bowl':()}
+
+def input_paths(s,o):
+    yield s,tuple('["'+key+'"]' for key in _FIELDS)
+    for role,keys in _CONTROL_FIELDS.items():
+        if role not in o or (role=='bowl' and not (s.get('flow_vessel') or s.get('flow_pour'))):continue
+        ob=o[role]
+        if ob.rotation_mode not in ('XYZ','XZY','YXZ','YZX','ZXY','ZYX'):
+            raise ValueError('输入控制器需使用欧拉角旋转')
+        yield ob,('location','rotation_euler',*('["'+k+'"]' for k in keys))
+
+def record_inputs(s,o):
+    channels=tuple(input_paths(s,o))
+    ok=True
+    for ob,paths in channels:
+        for path in paths:
+            if not ob.keyframe_insert(data_path=path,frame=s.frame_current):ok=False
+    return ok
 class TFB_OT_create(bpy.types.Operator):
     bl_idname='flowball.create';bl_label='新建独立实验场景';bl_options={'REGISTER','UNDO'}
     demo:bpy.props.BoolProperty(default=False)
     compare:bpy.props.IntProperty(default=-1,min=-1,max=6)
     bowl:bpy.props.BoolProperty(default=False)
+    @classmethod
+    def poll(cls,context):
+        return context.window is not None and context.mode=='OBJECT'
     def execute(self,context):
         if self.bowl:
             s=bpy.data.scenes.new('Flow Ball / 碗 · 手动');context.window.scene=s
@@ -4029,6 +4586,11 @@ class TFB_OT_create(bpy.types.Operator):
 class TFB_OT_action(bpy.types.Operator):
     bl_idname='flowball.action';bl_label='Flow 操作';bl_options={'UNDO'}
     code:bpy.props.StringProperty()
+    @classmethod
+    def poll(cls,context):
+        s=getattr(context,'scene',None)
+        if not s or not s.get('ballflow_ready') or context.mode!='OBJECT':return False
+        return all(k in roles(s) for k in ('wrist','rig','tube','hand','support','film','ball'))
     def execute(self,context):
         s=context.scene;o=roles(s);k=self.code
         if k in ('tube','wrist'):
@@ -4050,21 +4612,25 @@ class TFB_OT_action(bpy.types.Operator):
             for ob in context.selected_objects:ob.select_set(False)
             context.view_layer.objects.active=w;w.select_set(True)
         elif k in ('poke','pat','rub') and not s.get('flow_demo'):
-            j=('poke','pat','rub').index(k)
+            j={'poke':1,'pat':4,'rub':2}[k]
             options={key:s[key] for key in (*LIQUID_INPUTS,'ball_soft','ball_kick','ball_load','ball_damp','ball_round','flow_gravity','flow_splash')}
             target=bpy.data.scenes.new('Flow Ball / '+STYLES[int(s['flow_style'])][0]+' / '+GESTURES[j]);context.window.scene=target
             stage(target,context,True,(j,options))
             controls=roles(target)
-            for role,keys in (('wrist',('force','pad_soft')),('tube',('rate','bore'))):
+            for role,keys in (('tube',('rate','bore')),):
                 for key in keys:controls[role][key]=o[role][key]
                 controls[role].update_tag()
             reset(target);return {'FINISHED'}
         elif k=='home' and not s.get('flow_demo'):
             t=o['tube'];w=o['wrist'];t['pressure']=0.;w.location=(7,-306,215);w.update_tag()
             t.location=(-32,-5,193);t.rotation_euler=tuple(map(math.radians,(-14,-29,-5)));t.update_tag()
-        elif k=='reset':
-            if not s.get('flow_demo'):o['tube']['pressure']=0.;o['tube'].update_tag()
-            reset(s)
+        elif k in ('reset','clear','rebuild'):
+            if k=='clear' and s.get('flow_demo'):return {'CANCELLED'}
+            if k!='rebuild':
+                s['flow_empty']=bool(k=='clear')
+                if not s.get('flow_demo'):o['tube']['pressure']=0.;o['tube'].update_tag()
+                reset(s)
+            else:rebuild(s)
         elif k=='pause':s['flow_enabled']=not s['flow_enabled']
         elif k=='pulse':
             if not s['flow_enabled'] or not realtime(s):return {'CANCELLED'}
@@ -4085,8 +4651,9 @@ class TFB_OT_action(bpy.types.Operator):
             # Do not remove an animator's actions: create a separate manual scene instead.
             return bpy.ops.flowball.create(demo=False)
         elif k=='restore':
-            base=GRID.copy();base[:,2]=np.where(BALL_OK,SPHERE,-10000.).ravel();put(o['support'].data,base)
-            o['ball'].hide_viewport=o['ball'].hide_render=False;s['flow_external']=False;reset(s)
+            write_support(o,np.where(BALL_OK,SPHERE,-10000.))
+            o['ball'].hide_viewport=o['ball'].hide_render=False
+            switch_receiver(s,o,external=False);reset(s)
         elif k=='block' and not s.get('flow_demo'):
             ob=context.active_object
             if not ob or ob.type!='MESH' or ob.get('flow_role') or not len(ob.data.polygons):
@@ -4102,15 +4669,19 @@ class TFB_OT_action(bpy.types.Operator):
             try:capture_receiver(context,ob)
             except ValueError as exc:self.report({'WARNING'},str(exc));return {'CANCELLED'}
         elif k=='record':
-            for ob in (o['wrist'],o['tube']):
-                ob.keyframe_insert('location');ob.keyframe_insert('rotation_euler')
-            for field in ('pressure','rate','bore'):o['tube'].keyframe_insert('["'+field+'"]')
-            for field in ('force','open','pad_soft','grip'):o['wrist'].keyframe_insert('["'+field+'"]')
-            for field in (*LIQUID_INPUTS,'flow_gravity','flow_splash','flow_speed','ball_soft','ball_kick','ball_load','ball_damp','ball_round'):s.keyframe_insert('["'+field+'"]')
+            if s.get('flow_demo'):
+                self.report({'WARNING'},'请在手动场景中记录输入');return {'CANCELLED'}
+            if not record_inputs(s,o):
+                self.report({'WARNING'},'部分输入被锁定或无法插帧，请检查动作通道');return {'CANCELLED'}
         elif k=='stop':o['tube']['pressure']=0.;o['tube'].update_tag()
         elif k=='on':o['tube']['pressure']=.78;o['tube'].update_tag()
         elif k.isdigit() and int(k)<len(STYLES):preset(s,int(k));s.update_tag()
-        tick(s);return {'FINISHED'}
+        else:
+            self.report({'WARNING'},'此操作不适用于当前场景');return {'CANCELLED'}
+        tick(s)
+        if _errors.get(s.as_pointer()):
+            self.report({'WARNING'},_errors[s.as_pointer()]);return {'CANCELLED'}
+        return {'FINISHED'}
 
 BOWL_GESTURES=('碗内搅动','翻掌捞水','倾碗倒球')
 def bowl_phase(kind,i):
@@ -4132,7 +4703,7 @@ def bowl_phase(kind,i):
 def button(row,code,label):row.operator('flowball.action',text=label).code=code
 def slider(l,ob,k,text):l.prop(ob,'["'+k+'"]',text=text,slider=True)
 class TFB_PT_main(bpy.types.Panel):
-    bl_idname='TFB_PT_touchlab';bl_label='Flow  1.9 v19  /  碗内搅动 · 翻掌捞水 · 倾碗倒球';bl_space_type='VIEW_3D';bl_region_type='UI';bl_category='Flow Ball'
+    bl_idname='TFB_PT_touchlab';bl_label='Flow  1.10  /  碗内搅动 · 翻掌捞水 · 倾碗倒球';bl_space_type='VIEW_3D';bl_region_type='UI';bl_category='Flow Ball'
     def draw(self,context):
         l=self.layout;s=context.scene
         ready=s.get('ballflow_ready')
@@ -4147,7 +4718,7 @@ class TFB_PT_main(bpy.types.Panel):
             row.operator('flowball.create',text=name).compare=k
         l.operator('flowball.create',text='碗 · 手动实时实验台').bowl=True
         if not ready:return
-        if _error:l.label(text=_error[:27],icon='ERROR')
+        if s.as_pointer() in _errors:l.label(text=_errors[s.as_pointer()][:70],icon='ERROR')
         o=roles(s);t=o.get('tube');w=o.get('wrist');v=_states.get(s.as_pointer());demo=s.get('flow_demo')
         if not t or not w:return
         if demo:
@@ -4170,7 +4741,7 @@ class TFB_PT_main(bpy.types.Panel):
             local=(s.frame_current-1)%STEPS+1
             if 'pulse_name' in s:
                 l.label(text='握紧出液' if roles(s)['tube']['pressure']>.001 else '松开停流')
-            else:l.label(text=bowl_phase(int(s['flow_bowl_kind']),local) if 'flow_bowl_kind' in s else phase(act,local))
+                l.label(text=bowl_phase(int(s['flow_bowl_kind']),local) if 'flow_bowl_kind' in s else (('单掌拍下' if local<70 else '抬手回弹') if act==4 else phase(act,local)))
         box=l.box();slider(box,s,'flow_mu','黏度');slider(box,s,'flow_density','密度 g/mL');slider(box,s,'flow_yield','保形阈值');slider(box,s,'flow_stick','附着');slider(box,s,'flow_string','拉丝性')
         box=l.box();slider(box,s,'flow_gravity','重力 m/s²');slider(box,s,'flow_splash','喷溅强度');slider(box,s,'flow_speed','时间倍率')
         box=l.box();slider(box,s,'ball_round','液缘平滑')
@@ -4186,7 +4757,7 @@ class TFB_PT_main(bpy.types.Panel):
                 else:box.label(text=f'局部贴合 {v.fit_mm:.2f} mm  ·  接触点 {v.patch_size}')
                 if v.hand_up:box.label(text=f'掌上 {v.basin/1000.:.2f} mL  ·  指缝流出 {v.gap_vol.sum()/1000.:.2f} mL')
                 else:box.label(text=f'掌心挤移累计 {v.palm_work/1000:.2f} mL')
-                if v.vessel:box.label(text=f'碗内 {v.surface_volume/1000.:.2f} mL  ·  捞起 {v.basin_in/1000.:.2f} mL')
+                if v.vessel:box.label(text=f'碗内 {v.h.sum()/1000.:.2f} mL  ·  捞起 {v.basin_in/1000.:.2f} mL')
                 if v.slap_drops:box.label(text=f'拍起飞滴 {v.slap_drops}  ·  掌心带料 {v.held[5]/1000.:.3f} mL')
         box=l.box();button(box,'tube','选择软管  /  管口');slider(box,t,'pressure','挤压力');slider(box,t,'rate','流量 mL/s');slider(box,t,'bore','口径 mm')
         if not demo:
@@ -4198,13 +4769,22 @@ class TFB_PT_main(bpy.types.Panel):
             box.prop(w,'location',index=2,text='手腕高度')
         slider(box,w,'force','按压力');slider(box,w,'pad_soft','指腹与掌心柔软度');slider(box,w,'grip','握揉收紧');slider(box,w,'cup','掌心收拢杯状');slider(box,w,'open','单指 → 四指')
         if v:
-            box=l.box();box.label(text=f'挤出 {v.total/1000:.2f}    带料 {v.held.sum()/1000:.3f} mL');box.label(text=f'表面 {v.surface_volume/1000:.2f}    离场 {v.out/1000:.2f} mL')
-            if v.vessel and v.soft is None:box.label(text=f'碗内液体 {v.surface_volume/1000.:.2f} mL  ·  手上 {v.basin/1000.:.2f} mL')
-            box.label(text=f'侧面与下半球 {v.wrap.sum()/1000:.3f} mL')
-            box.label(text=f'空中 {v.jet.volume/1000:.3f} mL    飞滴 {v.jet.nfree}')
+            box=l.box()
+            box.label(text=f'总量含预填 {v.total/1000.:.2f} mL  ·  离场 {v.out/1000.:.2f} mL')
+            if v.vessel:
+                box.label(text=f'碗内 {v.h.sum()/1000.:.2f} mL  ·  累计越沿 {v.pool_spill/1000.:.2f} mL')
+            else:
+                if v.pour_active:box.label(text=f'碗内 {v.pour_total/1000.:.2f} mL')
+                box.label(text=f'接收面 {v.h.sum()/1000.:.2f} mL  ·  侧面 {v.wrap.sum()/1000.:.2f} mL')
+            box.label(text=f'掌心 {v.basin/1000.:.3f} mL  ·  手部附着 {v.held.sum()/1000.:.3f} mL')
+            box.label(text=f'空中 {v.jet.volume/1000.:.3f} mL  ·  飞滴 {v.jet.nfree}')
             box.label(text=f'液丝 {v.bridges}    长 {v.thread_mm:.1f} mm   ·   断开 {v.ruptures}')
             if not v.aim and t['pressure']>0:box.label(text='请把管口朝向接收面',icon='INFO')
-        row=l.row(align=True);button(row,'reset','清空液体');button(row,'pause','暂停求解' if s['flow_enabled'] else '恢复求解')
+        row=l.row(align=True)
+        if not demo:button(row,'clear','清空液体')
+        if demo or s.get('flow_vessel'):button(row,'reset','恢复预填' if not demo else '重置当前帧')
+        button(row,'pause','暂停求解' if s['flow_enabled'] else '恢复求解')
+        button(l,'rebuild','从起点重算至当前帧')
         if not demo:
             button(l,'clock','改用时间轴计时' if realtime(s) else '改用实时计时')
             button(l,'record','记录输入关键帧')
@@ -4214,10 +4794,14 @@ class TFB_PT_main(bpy.types.Panel):
             button(l,'sample','采样静态物体上表面')
             if s.get('flow_external'):button(l,'restore','恢复软球')
         button(l,'rig','显示 / 隐藏指骨')
-        if demo:l.label(text='从第 1 帧顺播 · 逆播会清空')
+        l.label(text='保存工程会写入当前模拟状态')
+        if not demo:l.label(text='跨帧重算仅重放已插帧的输入')
 
 _classes=(TFB_OT_create,TFB_OT_action,TFB_PT_main)
-_hooks=(('load_post',_forget),('undo_post',_forget),('redo_post',_forget),('frame_change_post',_frame),('depsgraph_update_post',_graph))
+_hooks=(('load_post',_forget),('save_pre',_save),('undo_pre',_undo_pre),('redo_pre',_undo_pre),
+        ('undo_post',_undo_post),('redo_post',_undo_post),('frame_change_post',_frame),
+        ('depsgraph_update_post',_graph),('render_init',_render_init),('frame_change_pre',_before_frame),
+        ('render_complete',_render_end),('render_cancel',_render_end))
 def register():
     tag='TouchLabFlowBallV14';old=bpy.app.driver_namespace.get(tag)
     if old and old!=unregister:old()
@@ -4231,12 +4815,13 @@ def register():
     # Blender restricts scene access while enabling a legacy add-on from Preferences.
     tick(getattr(bpy.context,'scene',None))
 def unregister():
+    _save()
     if bpy.app.timers.is_registered(_timer):bpy.app.timers.unregister(_timer)
     for name,f in _hooks:
         h=getattr(bpy.app.handlers,name)
         if f in h:h.remove(f)
     for cls in reversed(_classes):
         if cls.is_registered:bpy.utils.unregister_class(cls)
-    _states.clear()
+    _forget()
     if bpy.app.driver_namespace.get('TouchLabFlowBallV14')==unregister:bpy.app.driver_namespace.pop('TouchLabFlowBallV14')
 if __name__=='__main__':register()

@@ -1,7 +1,7 @@
 bl_info = {
-    'name':'TouchLab Fixed | 固定表面贴合', 'author':'TouchLab', 'version':(2,4,0),
+    'name':'TouchLab Fixed | 固定表面贴合', 'author':'TouchLab', 'version':(2,5,0),
     'blender':(4,5,0), 'category':'Animation', 'location':'3D View > N > TouchLab',
-    'description':'拖动手或物体，香蕉抓握、波浪板、软垫与水面即时响应。支持关键帧，不使用接触烘焙。',
+    'description':'拖动手或物体，香蕉抓握、波浪板、软垫与水面即时响应。可独立新建场景，支持关键帧与动画渲染。',
 }
 
 import bpy
@@ -374,7 +374,7 @@ def pad_correction(live,i,q,axes,basis,sc,gap,pressure,output):
 
 
 def grasp(live,s,loc,B,frame_time):
-    o=s.objects;w=o[SKIN];rig=o[RIG];enabled=bool(s['TL_enabled'])
+    o=live.o;w=o[SKIN];rig=o[RIG];enabled=bool(s['TL_enabled'])
     floc,R,sc=prepare_matrix(o[FRUIT]);origin=R.T@(loc-floc);basis=R.T@B
     gap=max(.06,float(rig['peel_gap']));firm=float(rig['pad_fit'])
     live.station=3;live.busy_tail=False;live.tail_end=0.;live.t=frame_time
@@ -468,21 +468,188 @@ def arch_fit(live,i,free,yaw,origin,basis,height,gap):
     return a,d,v
 
 
-# ---- Live runtime. No frame range, output keys, render pass or bake operator. ----
+# ---- Live contact and frame evaluation ----
 from bpy.app.handlers import persistent
-from mathutils import Matrix
-import traceback
-import time
+
 
 NAMES=(HARD,SOFT,WATER,FRUIT)
 LABELS=('食指','中指','无名指','小指','拇指')
 CTRL=('index','middle','ring','little','thumb')
 LIMITS=(.46,.06,.035)
 MARK='tl_fixed_v24'
-_live=None
-_busy=False
-_error=''
+# Stable roles survive a rename and are copied with a Blender full scene copy.
+# Keep the legacy scene flag so old work files upgrade on first use.
+ROLE = 'touchlab_fixed_role'
+ROLES = (RIG, SKIN, *NAMES)
+STATIONS = ('波浪板', '软垫', '水盘', '香蕉')
+_RIG_PARAMS = {
+    'gap': (.40, .22, 2., '安全间隙 mm'),
+    'softness': (.83, 0., 1., '软垫让位比例'),
+    'depth': (12., 0., 16., '按压深度上限 mm'),
+    'recovery': (.137, .02, .35, '软垫回弹时间 s'),
+    'viscosity': (1.32, 0., 2.5, '水中阻力'),
+    'waves': (1.54, 0., 1.65, '水面波幅'),
+    'pad_fit': (1., 0., 1., '握紧时指腹形变'),
+    'peel_gap': (.07, .06, 1.2, '果皮间隙 mm'),
+}
+_HAND_PARAMS = {
+    'curl': (.93, 0., 1.8, '整体弯曲'),
+    'spread': (0., -1., 1., '张开'),
+    'grip': (1., 0., 1., '握紧'),
+}
+for _key, _name in zip(CTRL, LABELS):
+    _HAND_PARAMS[_key] = (0., -1., 1.35, _name)
+    for _j in range(3):
+        _HAND_PARAMS[_key + str(_j)] = (0., -35., 55., _name + '指节角度')
+_live = None  # last active instance, kept for scripts using the 2.4 API
+_busy = False
+_error = ''
+_instances = {}
+_faults = {}
+_rendering = set()
 
+
+def objects(s, bind=False):
+    """Resolve only within this scene. Never rename Blender data or use global lookups."""
+    result = {}
+    candidates = {}
+    for ob in s.objects:
+        role = ob.get(ROLE)
+        if role not in ROLES:
+            # Untagged 2.4 assets, including Blender's automatic .001 suffix.
+            name = ob.name
+            base, _, suffix = name.rpartition('.')
+            role = name if name in ROLES else (base if suffix.isdigit() else '')
+            if role not in ROLES:
+                continue
+            rank = 1 if name == role else 0
+        else:
+            rank = 3 if ob.name == role else 2
+        if ob.type != ('ARMATURE' if role == RIG else 'MESH'):
+            continue
+        if rank > candidates.get(role, -1):
+            result[role] = ob
+            candidates[role] = rank
+    if bind:
+        for role, ob in result.items():
+            if ob.get(ROLE) != role and ob.is_editable:
+                ob[ROLE] = role
+    return result
+
+
+def _inputs(s, o):
+    if not (SKIN in o and RIG in o):
+        raise ValueError('缺少手腕或骨架，请重新绑定')
+    if not any(n in o for n in NAMES):
+        raise ValueError('未找到可用的接触工位')
+    if 'TL_enabled' not in s:
+        s['TL_enabled'] = True
+    for ob, params in ((o[SKIN], _HAND_PARAMS), (o[RIG], _RIG_PARAMS)):
+        for name, spec in params.items():
+            if name not in ob:
+                prop(ob, name, *spec)
+    for role, key in ((SKIN, CONTACT), (SOFT, 'Live.Contact'), (WATER, 'Live.Contact')):
+        if role not in o:
+            continue
+        mesh = o[role].data
+        if not mesh.shape_keys or key not in mesh.shape_keys.key_blocks:
+            raise ValueError(role + ' 缺少形态键 ' + key)
+
+
+def _identity(o):
+    return tuple((ob.session_uid, ob.data.session_uid,
+                  len(ob.data.vertices) if ob.type == 'MESH' else len(ob.data.bones))
+                 if (ob := o.get(name)) else None for name in ROLES)
+
+
+def _ready(s):
+    if not s or not s.get(MARK) or s.get('tl_blocks_v29') or s.get('ballflow_ready'):
+        return False
+    o = objects(s)
+    return RIG in o and SKIN in o and any(k in o for k in NAMES)
+
+
+def _action_curves(ob):
+    ad = ob.animation_data
+    if not ad or not ad.action:
+        return ()
+    action = ad.action
+    if not action.is_action_layered:
+        return action.fcurves
+    slot = ad.action_slot
+    if not slot:
+        return ()
+    return [fc for layer in action.layers for strip in layer.strips
+            if hasattr(strip, 'channelbag') and (bag := strip.channelbag(slot))
+            for fc in bag.fcurves]
+
+
+def _tracks(o):
+    """Only sample supported input channels. Leave output bones and unrelated animation alone."""
+    tracks = []
+    for role, ob in o.items():
+        props = _HAND_PARAMS if role == SKIN else _RIG_PARAMS if role == RIG else {}
+        for fc in _action_curves(ob):
+            path = fc.data_path
+            if fc.mute or (fc.group and fc.group.mute):
+                continue
+            if path in ('location', 'rotation_euler', 'scale') and role != RIG and fc.array_index < 3:
+                tracks.append((ob, path, fc.array_index, fc))
+            elif path.startswith('["') and path.endswith('"]') and path[2:-2] in props:
+                tracks.append((ob, path[2:-2], None, fc))
+    return tracks
+
+
+def _sample(tracks, frame):
+    for ob, key, axis, fc in tracks:
+        val = fc.evaluate(frame)
+        if axis is None:
+            ob[key] = val
+        else:
+            getattr(ob, key)[axis] = val
+
+
+def _station(o):
+    skin = o[SKIN]
+    centre = np.array(skin.location) + np.array(skin.rotation_euler.to_matrix()) @ (0., 149., -16.)
+    return min((j for j, n in enumerate(NAMES) if n in o),
+               key=lambda j: np.linalg.norm((centre - np.array(o[NAMES[j]].location))[:2]))
+
+
+def _recover_history(s, live, frame):
+    """Warm only the current soft/water segment on discontinuous time changes."""
+    o = live.o
+    station = _station(o)
+    if station not in (1, 2):
+        return
+    tracks = _tracks(o)
+    if not tracks:
+        return
+    # Rendering a subrange must not erase earlier contact input keys.
+    start=min([s.frame_start]+[math.floor(fc.keyframe_points[0].co.x)
+                              for ob,key,i,fc in tracks if fc.keyframe_points])
+    if frame <= start:return
+    saved = [(ob, key, i, ob[key] if i is None else getattr(ob, key)[i])
+             for ob, key, i, fc in tracks]
+    try:
+        first = int(frame)
+        # The response has a finite tail. A long hold must not replay an entire movie.
+        seconds = max(6.0 if station==2 else 3.5, float(o[RIG]['recovery']) * 12.)
+        limit = max(start, first - math.ceil(seconds * s.render.fps / s.render.fps_base))
+        for f in range(first - 1, limit - 1, -1):
+            _sample(tracks, f)
+            if _station(o) != station:
+                break
+            first = f
+        for f in range(first, int(frame)):
+            _sample(tracks, f)
+            live.update(s, (float(f),), perf_counter())
+    finally:
+        for ob, key, i, val in saved:
+            if i is None:
+                ob[key] = val
+            else:
+                getattr(ob, key)[i] = val
 
 def subset(part,indices):
     return (*part[:3],*(v[indices] for v in part[3:]))
@@ -504,12 +671,13 @@ def frame_view(sp,loc):
     v.view_rotation=Vector((.70,-.58,-.53)).to_track_quat('-Z','Y');v.view_distance=344.
 
 
-def signature(s):
-    o=s.objects;skin=o[SKIN];r=o[RIG]
+def signature(s,o=None):
+    o=o or objects(s);skin=o[SKIN];r=o[RIG]
     x=[s.frame_current_final,*skin.location,*skin.rotation_euler,skin['curl'],skin['spread'],skin['grip'],s['TL_enabled']]
     for k in CTRL:x.extend((skin[k],skin[k+'0'],skin[k+'1'],skin[k+'2']))
     for k in ('pad_fit','peel_gap','gap','softness','depth','recovery','viscosity','waves'):x.append(r[k])
     for key in NAMES:
+        if key not in o:continue
         ob=o[key];x.extend(ob.location);x.extend(ob.rotation_euler);x.extend(ob.scale)
     return tuple(x)
 
@@ -521,11 +689,14 @@ def put_surface(obj,base,z):
 
 
 class Live:
-    def __init__(self,s):
+    def __init__(self, s, o=None):
+        self.o=o=objects(s, bind=True) if o is None else o
+        self.uid=s.session_uid
+        self.identity=_identity(o)
         self.ptr=s.as_pointer();self.sig=None;self.t=perf_counter();self.station=-1
         self.busy_tail=False;self.ticks=0;self.ms=0.;self.hits=0;self.lift=0.;self.drag=0.;self.dent=0.
         self.tail_end=0.;self.finger_gap=[];self.water_count=0
-        o=s.objects;self.parts,self.palm=rig_parts(o[RIG],o[SKIN])
+        self.parts,self.palm=rig_parts(o[RIG],o[SKIN])
         self.axial=[p[3].sum(1)+p[6][:,1] for p in self.parts]
         self.mobile=[subset(p,np.flatnonzero(t>12.)[::4]) for p,t in zip(self.parts,self.axial)]
         self.distal=[subset(p,np.flatnonzero(t>p[2][0]-5.)[::3]) for p,t in zip(self.parts,self.axial)]
@@ -536,7 +707,7 @@ class Live:
             # A fast broad pass, followed by an exact fit on the entire digit.
             sel=np.arange(0,len(p[3]),6)
             self.coarse.append(subset(p,sel))
-        self.base=[mesh_points(o[n].data).astype('f') for n in (SOFT,WATER)]
+        self.base=[mesh_points(o[n].data).astype('f') if n in o else np.empty((0,3),'f') for n in (SOFT,WATER)]
         self.masks=[np.clip((self.base[0][:,2]-20.)*.15,0.,1.),(self.base[1][:,2]>WZ-.1).astype('f')]
         self.changed=[True,True];self.reset()
     def reset(self):
@@ -545,25 +716,24 @@ class Live:
         self.hist=[None]*5;self.busy_tail=False;self.tail_end=0.
     def clear_surface(self,s,j):
         if self.changed[j]:
-            put_surface(s.objects[(SOFT,WATER)[j]],self.base[j],0.)
+            ob=self.o.get((SOFT,WATER)[j])
+            if ob:put_surface(ob,self.base[j],0.)
             self.changed[j]=False
     def update(self,s,sig,now,timer=False):
-        T=perf_counter();o=s.objects;skin=o[SKIN];rig=o[RIG]
+        T=perf_counter();o=self.o;skin=o[SKIN];rig=o[RIG]
         enabled=bool(s['TL_enabled']);loc=np.array(skin.location);B=np.array(skin.rotation_euler.to_matrix())
-        targets=[prepare_matrix(o[key]) for key in NAMES]
-        center=loc+B@np.array([0.,149.,-16.])
-        st=min(range(len(NAMES)),key=lambda j: np.linalg.norm((center-targets[j][0])[:2]))
+        st=_station(o)
         delta=sig[0]-self.sig[0] if self.sig is not None else 0.
         if st!=self.station or not enabled or delta<0 or delta>4:
             self.reset()
         self.station=st
-        dt=delta*s.render.fps_base/s.render.fps if 0<delta<=4 else min(.085,max(1/140.,now-self.t))
+        dt=(delta if delta else 1.)*s.render.fps_base/s.render.fps if self.sig is None or 0<delta<=4 else min(.085,max(1/140.,now-self.t))
         self.t=now;self.sig=sig
         if st==3:
             grasp(self,s,loc,B,now)
             self.ms=(perf_counter()-T)*1000.;self.ticks+=1;return
         clear_contact(self,skin)
-        obj_loc,R,sc=targets[st];origin=R.T@(loc-obj_loc);basis=R.T@B
+        obj_loc,R,sc=prepare_matrix(o[NAMES[st]]);origin=R.T@(loc-obj_loc);basis=R.T@B
         def world_height(fn):
             if tuple(sc)==(1.,1.,1.):return fn
             return lambda x,y:fn(x/sc[0],y/sc[1])*sc[2]
@@ -669,46 +839,135 @@ class Live:
         self.ms=(perf_counter()-T)*1000.;self.ticks+=1
 
 
-def dispatch(s,timer=False):
-    global _live,_error,_busy
-    if _busy or not s or not s.get(MARK) or _error:return False
-    _busy=True
+def _prune():
+    alive = {sc.as_pointer() for sc in bpy.data.scenes if sc.get(MARK)}
+    for cache in (_instances, _faults):
+        for key in cache.keys() - alive:
+            cache.pop(key, None)
+
+
+def dispatch(s, timer=False, render=False):
+    global _live, _error, _busy
+    if _busy or not s or not s.get(MARK) or s.get('tl_blocks_v29') or s.get('ballflow_ready'):
+        return False
+    ptr = s.as_pointer()
+    if ptr in _rendering and not render:
+        return False
+    _busy = True
     try:
-        o=s.objects
-        if not all(k in o for k in (RIG,SKIN,*NAMES)):return False
-        if any(o[k].mode!='OBJECT' for k in (RIG,SKIN,*NAMES)):return False
-        now=perf_counter();sig=signature(s)
-        if _live is None or _live.ptr!=s.as_pointer():_live=Live(s)
-        if sig==_live.sig and not (timer and _live.busy_tail and now<_live.tail_end):return False
-        _live.update(s,sig,now,timer);return True
-    except Exception as ex:
-        _error=str(ex);traceback.print_exc();return False
-    finally:_busy=False
+        _prune()
+        o = objects(s, bind=True)
+        if any(ob.mode != 'OBJECT' for ob in o.values()):
+            return False
+        _inputs(s, o)
+        identity = _identity(o)
+        v = _instances.get(ptr)
+        if v is None or v.identity != identity or v.uid != s.session_uid:
+            v = Live(s, o)
+            _instances[ptr] = v
+        _live = v
+        if render:
+            _sample(_tracks(o), s.frame_current_final)
+        sig = signature(s, o)
+        now = perf_counter()
+        _faults.pop(ptr, None)
+        _error = ''
+        if sig == v.sig and not (timer and v.busy_tail and now < v.tail_end):
+            return False
+        if not timer and (v.sig is None or sig[0] < v.sig[0] or sig[0] - v.sig[0] > 1.001):
+            v.reset()
+            v.sig = None
+            _recover_history(s, v, sig[0])
+        v.update(s, sig, perf_counter(), timer)
+        return True
+    except (ValueError, KeyError, RuntimeError, TypeError, ReferenceError, IndexError, AttributeError) as exc:
+        _error = str(exc)
+        _faults[ptr] = _error
+        _instances.pop(ptr, None)
+        _live = None
+        return False
+    finally:
+        _busy = False
 
 
 @persistent
 def _graph(s,dg):
-    if dg.mode=='VIEWPORT':dispatch(s)
+    if dg.mode == 'VIEWPORT':
+        dispatch(s)
+
+
+@persistent
+def _render_init(s,*args):
+    if s.get(MARK):
+        _rendering.add(s.as_pointer())
+        _instances.pop(s.as_pointer(), None)
+
+
+@persistent
+def _before_frame(s,dg=None):
+    # Populate output transforms and contact shapes BEFORE Blender evaluates
+    # the render graph. Changing original bones in a post handler is too late.
+    if s.as_pointer() in _rendering:
+        dispatch(s, render=True)
+
 
 @persistent
 def _frame(s,dg=None):
-    if dg is None or dg.mode=='VIEWPORT':dispatch(s)
+    if dg is None or dg.mode == 'VIEWPORT':
+        dispatch(s)
+
+
+@persistent
+def _render_end(s,*args):
+    _rendering.discard(s.as_pointer())
+
 
 @persistent
 def _reset(*args):
-    global _live,_error
-    _live=None;_error=''
+    global _live, _error
+    _instances.clear()
+    _rendering.clear()
+    _faults.clear()
+    _live = None
+    _error = ''
 
 
 def _time_step():
-    # A main-thread timer allows recovery, residual drag and travelling waves
-    # to continue with playback stopped. No background thread ever writes RNA.
-    s=bpy.context.scene
-    if s is None or not s.get(MARK) or _error:return .22
-    if bpy.app.is_job_running('RENDER') or (bpy.context.screen and bpy.context.screen.is_animation_playing):return .05
-    if dispatch(s,True):return .016
-    return .045
+    s = bpy.context.scene
+    if bpy.app.is_job_running('RENDER') or (bpy.context.screen and bpy.context.screen.is_animation_playing):
+        return .05
+    _prune()
+    if not s or not s.get(MARK):
+        return .22
+    return .016 if dispatch(s, True) else .055
 
+
+class _Bound:
+    @classmethod
+    def poll(cls, context):
+        return context.mode == 'OBJECT' and _ready(context.scene)
+
+
+class TLF_OT_bind(bpy.types.Operator):
+    bl_idname = 'touchlab_fixed.bind'
+    bl_label = '重新识别本场景'
+    bl_options = {'REGISTER', 'UNDO'}
+
+    @classmethod
+    def poll(cls, context):
+        return bool(context.scene and context.scene.get(MARK) and context.mode == 'OBJECT')
+
+    def execute(self, context):
+        s = context.scene
+        o = objects(s, bind=True)
+        _instances.pop(s.as_pointer(), None)
+        dispatch(s)
+        missing = [role for role in ROLES if role not in o]
+        if missing or _error:
+            self.report({'WARNING'}, '缺少 ' + '、'.join(missing) if missing else _error)
+        else:
+            self.report({'INFO'}, '手与四个工位已重新绑定')
+        return {'FINISHED'}
 
 def pick(ctx,obj):
     if ctx.mode!='OBJECT':bpy.ops.object.mode_set(mode='OBJECT')
@@ -716,14 +975,305 @@ def pick(ctx,obj):
     obj.hide_set(False);obj.select_set(True);ctx.view_layer.objects.active=obj
 
 
-class TLF_OT_home(bpy.types.Operator):
+def _new_hand_scene(s, context):
+    """Build the editable Fixed rig without opening another file or running text blocks."""
+    import bmesh
+    from math import sin, cos, sqrt, exp, tau
+
+    s.render.engine = 'BLENDER_WORKBENCH'
+    s.render.fps = 24
+    s.frame_end = 480
+    s.sync_mode = 'NONE'
+    s.unit_settings.system = 'METRIC'
+    s.unit_settings.scale_length = .001
+    s.unit_settings.length_unit = 'MILLIMETERS'
+    s.display.shading.color_type = 'OBJECT'
+    s.render.use_lock_interface = True
+
+    def link(name, data):
+        ob = bpy.data.objects.new(name, data)
+        s.collection.objects.link(ob)
+        if name in ROLES:
+            ob[ROLE] = name
+        return ob
+
+    def mesh(name, points, faces, tone=.4):
+        data = bpy.data.meshes.new(name)
+        data.from_pydata(points, [], faces)
+        data.update()
+        bm = bmesh.new()
+        try:
+            bm.from_mesh(data)
+            bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
+            bm.to_mesh(data)
+        finally:
+            bm.free()
+        data.polygons.foreach_set('use_smooth',np.ones(len(data.polygons),dtype=bool))
+        ob = link(name, data)
+        ob.color = (tone, tone, tone, 1.)
+        return ob
+
+    def loft(rings, caps=True):
+        n = len(rings[0])
+        vertices = [tuple(v) for ring in rings for v in ring]
+        faces = []
+        for k in range(len(rings)-1):
+            for i in range(n):
+                a, b = k*n+i, k*n+(i+1)%n
+                faces.append((a, b, b+n, a+n))
+        if caps:
+            faces.extend([tuple(reversed(range(n))),tuple(range(len(vertices)-n,len(vertices)))])
+        return vertices, faces
+
+    # Right palm down, dorsal side +Z, fingertips +Y. Thumb metacarpal is opposable.
+    profiles=[((-29.2,98.2,-.4),-.082,(40.,24.,17.),9.58,8.68,4.),
+              ((-8.3,102.,1.),-.014,(45.,26.,18.),9.94,9.1,0.),
+              ((12.1,98.1,.25),.065,(42.,25.,17.),9.25,8.45,-3.),
+              ((30.2,89.8,-1.85),.168,(33.,19.,15.),8.18,7.68,-7.),
+              ((-23.,30.,-3.8),-.605,(43.,31.,23.),11.46,10.46,-41.)]
+    info=[]
+    for i,(root,dx,L,w,h,roll) in enumerate(profiles):
+        v=Vector((dx,sqrt(1-dx*dx),-.057 if i==4 else 0.)).normalized()
+        ex=v.cross(Vector((0,0,1))).normalized();ez=ex.cross(v)
+        R=Matrix((ex,v,ez)).transposed()@Matrix.Rotation(math.radians(roll),3,'Y')
+        info.append((Vector(root),R,L,w,h))
+    rig=link(RIG,bpy.data.armatures.new('TouchLab | 16 deform bones'))
+    rig.show_in_front=True;rig.data.display_type='STICK';rig['touchlab']='1.0'
+    pick(context,rig);bpy.ops.object.mode_set(mode='EDIT');eb=rig.data.edit_bones
+    p=eb.new(ROOT);p.head=(0,0,0);p.tail=(0,85,0);p.align_roll(Vector((0,0,1)))
+    for i,(root,R,L,w,h) in enumerate(info):
+        pp=p
+        for j,l in enumerate(L):
+            b=eb.new(bone(i,j));b.head=root+R.col[1]*sum(L[:j]);b.tail=b.head+R.col[1]*l;b.align_roll(R.col[2]);b.parent=pp;b.use_connect=j>0;pp=b
+    bpy.ops.object.mode_set(mode='OBJECT')
+    for b in rig.data.bones:
+        b.color.palette='THEME04' if b.name==ROOT else 'THEME03' if 'Thumb' in b.name else 'THEME09'
+    for i,(root,R,L,w,h) in enumerate(info):
+        assert np.max(np.abs(np.array(rig.data.bones[bone(i,0)].matrix_local.to_3x3())-np.array(R)))<1e-5
+
+    # A loft with a slightly hollow palm, dorsal extensor ridges and a thenar pad.
+    rawV=[];rawF=[]
+    def add_part(rings):
+        V,F=loft(rings);n=len(rawV);rawV.extend(V);rawF.extend([tuple(n+i for i in face) for face in F])
+
+    def spow(a,p):return math.copysign(abs(a)**p,a)
+
+    def gauss(x,c,w):return exp(-((x-c)/w)**2)
+
+    sections=[(-126,1.,36.,23.,-.2),(-60,0.,30.,20.,0.),(-25,-1.,28.,18.,0.),(-8,-1.,27.2,16.9,0.),(1,-.8,27.6,16.,.1),(12,-.6,30.8,15.7,.2),(28,-.75,35.4,15.6,.2),(42,-1.4,38.8,15.4,.2),(59,-.2,40.,14.,.1),(75,.3,40.2,13.35,.5),(88,.25,40.1,12.45,.6),(96,0.,39.3,11.,.35),(102,-.3,36.,8.25,.12),(106,-.3,31.,4.75,.15),(108,-.45,24.,1.,.3)]
+    rings=[]
+    for y0 in np.linspace(-126,108,129):
+        cx,rx,rz,cz=[float(np.interp(y0,[a[0] for a in sections],[a[k] for a in sections])) for k in range(1,5)]
+        ring=[]
+        for a in np.arange(88)*tau/88:
+            xx=spow(cos(a),.78);zz=spow(sin(a),.76);x=xx*rx+cx
+            y=y0-(4.2*xx+6.6*xx*xx)*smooth((y0-61)/43)
+            z=cz+rz*zz-(2.8*xx*xx+1.*xx)*smooth((y+9)/74)
+            if zz<0:
+                z-=(5.7*gauss(x,-20,14)*gauss(y,40,26)+3.7*gauss(x,24,12)*gauss(y,47,34)-3.6*gauss(x,1,14)*gauss(y,62,28))*(-zz)
+            else:
+                z+=sum((.93*gauss(x,root.x*(.33+.67*y/98.),2.6)*gauss(y,60,38)+1.32*gauss(x,root.x,7.)*gauss(y,root.y-6.,9.2))*zz for root,R,L,w,h in info[:4])
+                z+=1.5*gauss(x,21,7)*gauss(y,1,11)
+            ring.append((x,y,z))
+        rings.append(ring)
+    add_part(rings)
+
+    def ellipse_pad(center,sc,R):
+        rings=[]
+        for u in np.linspace(-1.55,1.55,32):
+            rings.append([Vector(center)+R@Vector((sc[0]*cos(a)*cos(u),sc[1]*sin(u),sc[2]*sin(a)*cos(u))) for a in np.arange(44)*tau/44])
+        add_part(rings)
+    ellipse_pad((-31,38,-5.5),(18.,37.,14.),Matrix.Rotation(.51,3,'Z'))
+
+    def shape(i,t):
+        root,R,L,w,h=info[i];end=sum(L);p1=L[0];p2=sum(L[:2]);thumb=i==4
+        knots=[-19,0,10,p1-7,p1,p1+8,p2-5,p2,p2+4,end-7,end-3,end-1,end-.12]
+        fw=[1.02,1.09,1.01,.907,.954,.862,.824,.846,.812,.798,.656,.42,.15]
+        fh=[1.04,1.1,.992,.895,.925,.835,.803,.815,.779,.739,.584,.351,.117]
+        if thumb: fw[:4]=[1.2,1.42,1.52,1.09];fh[:4]=[1.06,1.35,1.38,1.06]
+        return w*np.interp(t,knots,fw),h*np.interp(t,knots,fh),-.56*smooth((t-p2)/10.)+.59*gauss(t,p1,4.5)+.26*gauss(t,p2,4.)
+
+    for i,(root,R,L,w,h) in enumerate(info):
+        rings=[];end=sum(L)
+        for t in sorted(list(np.arange(-16.,end-4.,1.15))+[end-4,end-3,end-2,end-1,end-.45,end-.12]):
+            rx,rz,zc=shape(i,t);ring=[]
+            for a in np.arange(44)*tau/44:
+                xx=spow(cos(a),.92);zz=spow(sin(a),.91)
+                z=zc+zz*rz
+                if zz>0:
+                    z-=zz*sum((.39*gauss(t,p-.8,.84)+.29*gauss(t,p+1.4,.61)) for p in (L[0],sum(L[:2])))
+                else:z+=(-zz)*sum(.58*gauss(t,p+1,1.1) for p in (L[0],sum(L[:2])))
+                ring.append(root+R@Vector((xx*rx,t,z)))
+            rings.append(ring)
+        add_part(rings)
+    body=mesh(SKIN,rawV,rawF,.54);pick(context,body)
+    body.data.remesh_voxel_size=1.02;body.data.remesh_voxel_adaptivity=0.
+    bpy.ops.object.voxel_remesh()
+    mo=body.modifiers.new('Organic blend','SMOOTH');mo.factor=.66;mo.iterations=5
+    bpy.ops.object.modifier_apply(modifier=mo.name)
+    body.data.polygons.foreach_set('use_smooth',np.ones(len(body.data.polygons),bool))
+    pts=mesh_points(body.data)
+    def smootharr(a):
+        a=np.clip(a,0.,1.);return a*a*(3.-2.*a)
+    # Match each sample to its closest anatomical axis. Feather across each hinge.
+    local=[(pts-np.array(r))@np.array(R) for r,R,L,w,h in info]
+    sc=[]
+    for i,q in enumerate(local):
+        t=q[:,1];w=info[i][3];d=np.sqrt(q[:,0]**2+q[:,2]**2)/w
+        score=d+np.maximum(-t,0.)*.115
+        if i==4:score+=np.maximum(30.-t,0.)*.018+np.maximum(0.,q[:,0]-9.)*.06
+        sc.append(score)
+    owner=np.argmin(np.array(sc),axis=0);weights=np.zeros((len(pts),16))
+    for i,q in enumerate(local):
+        mask=owner==i; t=q[:,1]; L=info[i][2];w=info[i][3]
+        fade=smootharr((t+8.)/20.) if i!=4 else smootharr((t-4.)/33.)*smootharr((-pts[:,0]-21.)/17.)
+        if i!=4:fade*=smootharr((pts[:,1]-75.)/12.)
+        # Cross-fade at the webbing, not across the outer side of each digit.
+        margin=np.min([x for j,x in enumerate(sc) if j!=i],axis=0)-sc[i]
+        if i==4:
+            fade*=smootharr((margin+.01)/1.15)*smootharr((-pts[:,0]-22.)/24.)
+        else:
+            f=smootharr((t-5.)/13.)
+            fade*=f+(1.-f)*smootharr(margin/.45)
+        fade=fade*mask
+        p=smootharr((t-L[0]+6.4)/12.8);d=smootharr((t-sum(L[:2])+5.2)/10.4)
+        weights[:,1+3*i:4+3*i]=np.column_stack((1-p,p-d,d))*fade[:,None]
+    weights[:,0]=1.-np.sum(weights,axis=1)
+    for j,name in enumerate([ROOT]+[bone(i,j) for i in range(5) for j in range(3)]):
+        g=body.vertex_groups.new(name=name);ids=np.flatnonzero(weights[:,j]>.999999).tolist()
+        if ids:g.add(ids,1,'REPLACE')
+        for idx in np.flatnonzero((weights[:,j]>1e-6)&(weights[:,j]<=.999999)):g.add([int(idx)],float(weights[idx,j]),'REPLACE')
+
+    mod = body.modifiers.new('TouchLab / skin','ARMATURE')
+    mod.object = rig
+    mod.use_deform_preserve_volume = False
+    body.shape_key_add(name='Basis', from_mix=False)
+    body.shape_key_add(name=CONTACT, from_mix=False).value = 1.
+    for b in rig.pose.bones:
+        b.rotation_mode = 'XYZ'
+    rig.hide_render = True
+    rig.hide_set(True)
+
+    def disk(name, x0, rx, ry, n, radial, skirt):
+        a = np.arange(n)*tau/n
+        x, y = rx*np.cos(a), ry*np.sin(a)
+        fills = []
+        for t in np.linspace(1./radial, 1., radial):
+            if name == WATER:
+                z = np.full_like(x, WZ)
+            else:
+                z = 20.+(SZ-20.)*sqrt(max(0.,1.-t**4))+soft_relief(x*t,y*t)
+            fills.append(list(zip(x*t, y*t, z)))
+        for t,z in skirt:
+            fills.append(list(zip(x*t, y*t, np.full_like(x,z))))
+        vs,fs = loft(fills,False)
+        center = len(vs)
+        vs.append((0.,0.,WZ if name == WATER else float(soft_height(0.,0.))))
+        fs.extend((center,j,(j+1)%n) for j in range(n))
+        fs.append(tuple(reversed(range(center-n,center))))
+        ob = mesh(name, vs, fs, .36)
+        ob.location.x = x0
+        ob.shape_key_add(name='Basis',from_mix=False)
+        ob.shape_key_add(name='Live.Contact',from_mix=False).value=1.
+        return ob
+
+    pad = disk(SOFT, 0., SA, SB, 196, 83, ((.994,15.),(.96,11.),(.90,8.)))
+    water = disk(WATER, 760., WR, WR, 182, 75, ((1.,7.05),))
+    for target, shape, yscale in (
+        (water, [(95,1),(101,1),(104,5),(105.5,11),(105.5,40),(105,43),(104,44.3),
+                 (101,44.3),(100,43),(100,10),(98,7)], 1.),
+        (pad, [(92,0),(96,1),(100,5),(101,9),(100,12),(98,12.6),(93,11)], .78)):
+        rings = [[(r*cos(a),yscale*r*sin(a),z) for a in np.arange(160)*tau/160] for r,z in shape]
+        mesh('TouchLab / 底座', *loft(rings), .26).parent = target
+
+    rings = [[(x,-39.,0.),(x,39.,0.),(x,39.,float(ridge(x))),(x,-39.,float(ridge(x)))]
+             for x in np.linspace(-115.,115.,231)]
+    plate = mesh(HARD, *loft(rings), .34)
+    plate.location.x = -760.
+    bevel = plate.modifiers.new('Rounded edges','BEVEL')
+    bevel.width = .85
+    bevel.segments = 5
+    bevel.angle_limit = .55
+    a = np.arange(100)*tau/100
+    rings = []
+    for z in np.unique(np.r_[np.linspace(0.,251.,252),SHAPE_Z]):
+        rad = fruit_radius(z,a)
+        rings.append(list(zip(fruit_x(z)+rad*np.cos(a),rad*np.sin(a),np.full_like(a,z))))
+    banana = mesh(FRUIT, *loft(rings), .39)
+    banana.location.x = 1520.
+    body.location, body.rotation_euler = grip_home(banana)
+    cam = s.camera = link('TouchLab / Camera', bpy.data.cameras.new('TouchLab / Camera'))
+    cam.data.type = 'ORTHO'
+    cam.data.ortho_scale = 505.
+    cam.data.clip_end = 5000.
+    target = Vector((1478,0,126))
+    cam.location = target + Vector((-.46,-1.,-.105)).normalized()*680.
+    cam.rotation_euler = (target-cam.location).to_track_quat('-Z','Y').to_euler()
+    s[MARK] = True
+    _inputs(s, objects(s))
+    for area in context.screen.areas if context.screen else ():
+        if area.type == 'VIEW_3D':
+            sp = area.spaces.active
+            sp.shading.type = 'SOLID'
+            sp.shading.color_type = 'OBJECT'
+            sp.clip_end = max(sp.clip_end, 5000.)
+            sp.overlay.show_floor = False
+            sp.overlay.show_extras = False
+            fruit_view(sp, banana)
+    pick(context, body)
+
+
+class TLF_OT_create(bpy.types.Operator):
+    bl_idname = 'touchlab_fixed.create'
+    bl_label = '新建独立手部工作台'
+    bl_options = {'REGISTER', 'UNDO'}
+
+    @classmethod
+    def poll(cls, context):
+        return context.window is not None and context.mode == 'OBJECT'
+
+    def execute(self, context):
+        global _busy
+        prev = context.scene
+        s = bpy.data.scenes.new('TouchLab Fixed / 手部工作台')
+        _busy = True
+        try:
+            context.window.scene = s
+            _new_hand_scene(s, context)
+            context.view_layer.update()
+        except Exception as exc:
+            if context.mode != 'OBJECT' and bpy.ops.object.mode_set.poll():
+                bpy.ops.object.mode_set(mode='OBJECT')
+            context.window.scene = prev
+            for ob in list(s.objects):
+                bpy.data.objects.remove(ob, do_unlink=True)
+            bpy.data.scenes.remove(s)
+            self.report({'ERROR'}, str(exc))
+            return {'CANCELLED'}
+        finally:
+            _busy = False
+        dispatch(s)
+        if _error:
+            self.report({'ERROR'}, _error)
+            return {'CANCELLED'}
+        context.view_layer.update()
+        return {'FINISHED'}
+
+class TLF_OT_home(_Bound,bpy.types.Operator):
     bl_idname='touchlab_fixed.home';bl_label='把手移到接触位置';bl_options={'UNDO'}
     bl_description='移动手到所选工位，保持当前帧，不插入关键帧'
     station:bpy.props.IntProperty(min=0,max=3)
     def execute(self,context):
-        scene=context.scene;w=scene.objects[SKIN];i=self.station
-        item=scene.objects[NAMES[i]];loc,R,sc=prepare_matrix(item)
-        pick(context,w);_reset()
+        scene=context.scene;o=objects(scene);w=o[SKIN];i=self.station
+        item=o.get(NAMES[i])
+        if not item:
+            self.report({'WARNING'},'缺少目标工位，请重新绑定')
+            return {'CANCELLED'}
+        try:loc,R,sc=prepare_matrix(item)
+        except ValueError as exc:
+            self.report({'WARNING'},str(exc))
+            return {'CANCELLED'}
+        pick(context,w);_instances.pop(scene.as_pointer(),None)
         if i==3:
             pos,ang=grip_home(item);w.location=tuple(pos);w.rotation_euler=ang;w['grip']=1.
         else:
@@ -743,27 +1293,27 @@ class TLF_OT_home(bpy.types.Operator):
             for key,val in zip(CTRL,(.19,1.34,1.35,1.34,.22)):w[key]=val
         dispatch(scene);return {'FINISHED'}
 
-class TLF_OT_control(bpy.types.Operator):
+class TLF_OT_control(_Bound,bpy.types.Operator):
     bl_idname='touchlab_fixed.control';bl_label='选择手';bl_options={'UNDO'}
-    def execute(self,context):pick(context,context.scene.objects[SKIN]);return {'FINISHED'}
+    def execute(self,context):pick(context,objects(context.scene)[SKIN]);return {'FINISHED'}
 
-class TLF_OT_restart(bpy.types.Operator):
+class TLF_OT_restart(_Bound,bpy.types.Operator):
     bl_idname='touchlab_fixed.restart';bl_label='重置接触历史';bl_options={'UNDO'}
     def execute(self,context):
-        _reset();dispatch(context.scene)
+        _instances.pop(context.scene.as_pointer(),None);dispatch(context.scene)
         if _error:self.report({'ERROR'},_error);return {'CANCELLED'}
         return {'FINISHED'}
 
-class TLF_OT_toggle(bpy.types.Operator):
+class TLF_OT_toggle(_Bound,bpy.types.Operator):
     bl_idname='touchlab_fixed.toggle';bl_label='切换实时接触';bl_options={'UNDO'}
     def execute(self,context):
-        s=context.scene;s['TL_enabled']=not s['TL_enabled'];_reset();dispatch(s);return {'FINISHED'}
+        s=context.scene;s['TL_enabled']=not s['TL_enabled'];_instances.pop(s.as_pointer(),None);dispatch(s);return {'FINISHED'}
 
-class TLF_OT_key(bpy.types.Operator):
+class TLF_OT_key(_Bound,bpy.types.Operator):
     bl_idname='touchlab_fixed.key';bl_label='记录当前手势';bl_options={'UNDO'}
     bl_description='只给手的位置、旋转和手势滑条插关键帧。接触结果不打帧'
     def execute(self,context):
-        s=context.scene;ob=s.objects[SKIN]
+        s=context.scene;ob=objects(s)[SKIN]
         for k in ('location','rotation_euler'):ob.keyframe_insert(data_path=k,frame=s.frame_current,group='Wrist')
         for k in ('grip','curl','spread',*CTRL,*(n+str(i) for n in CTRL for i in range(3))):
             ob.keyframe_insert(data_path='["'+k+'"]',frame=s.frame_current,group='Fingers')
@@ -772,14 +1322,25 @@ class TLF_OT_key(bpy.types.Operator):
 class TLF_PT_panel(bpy.types.Panel):
     bl_space_type='VIEW_3D';bl_region_type='UI';bl_category='TouchLab';bl_label='TouchLab  /  固定表面贴合';bl_idname='TLF_PT_live'
     def draw(self,context):
-        l=self.layout;s=context.scene;o=s.objects
-        if not s.get(MARK) or not all(x in o for x in (RIG,SKIN,*NAMES)):
-            l.label(text='请打开 TouchLab_Fixed.blend',icon='INFO');return
-        on=s['TL_enabled'];w=o[SKIN];r=o[RIG]
+        l=self.layout;s=context.scene
+        l.operator('touchlab_fixed.create',icon='ADD')
+        if not s.get(MARK):
+            return
+        o=objects(s)
+        l.operator('touchlab_fixed.bind',icon='FILE_REFRESH')
+        if not _ready(s):
+            l.label(text='请检查手部、骨架和工位绑定',icon='ERROR')
+            return
+        _live=_instances.get(s.as_pointer())
+        _error=_faults.get(s.as_pointer(),'')
+        on=s.get('TL_enabled', True);w=o[SKIN];r=o[RIG]
         if _error:l.label(text=_error[:40],icon='ERROR')
         l.operator('touchlab_fixed.toggle',text='实时接触  /  开启' if on else '实时接触  /  已关闭',depress=on,icon='CHECKMARK' if on else 'PAUSE')
         row=l.row(align=True)
-        for j,t in enumerate(('波浪板','软垫','水盘','香蕉')):row.operator('touchlab_fixed.home',text=t).station=j
+        for j,t in enumerate(STATIONS):
+            col=row.column()
+            col.enabled=NAMES[j] in o
+            col.operator('touchlab_fixed.home',text=t).station=j
         row=l.row(align=True);row.operator('touchlab_fixed.control',icon='HAND');row.operator('touchlab_fixed.restart',text='',icon='FILE_REFRESH')
         l.label(text='G 移动手或物体  ·  R 旋转手')
         box=l.box();box.label(text='香蕉  /  对握',icon='HAND');row=box.row();row.scale_y=1.45
@@ -797,9 +1358,9 @@ class TLF_PT_panel(bpy.types.Panel):
 class TLF_PT_details(bpy.types.Panel):
     bl_space_type='VIEW_3D';bl_region_type='UI';bl_category='TouchLab';bl_label='指节微调  /  度';bl_idname='TLF_PT_details';bl_parent_id='TLF_PT_live';bl_options={'DEFAULT_CLOSED'}
     @classmethod
-    def poll(cls,context):return bool(context.scene.get(MARK) and SKIN in context.scene.objects)
+    def poll(cls,context):return _ready(context.scene)
     def draw(self,context):
-        w=context.scene.objects[SKIN];l=self.layout
+        w=objects(context.scene)[SKIN];l=self.layout
         for name,k in zip(LABELS,CTRL):
             l.label(text=name);row=l.row(align=True)
             for j,text in enumerate(('根','中','末')):row.prop(w,'["'+k+str(j)+'"]',text=text)
@@ -807,28 +1368,54 @@ class TLF_PT_details(bpy.types.Panel):
 class TLF_PT_settings(bpy.types.Panel):
     bl_space_type='VIEW_3D';bl_region_type='UI';bl_category='TouchLab';bl_label='接触参数';bl_idname='TLF_PT_settings';bl_parent_id='TLF_PT_live'
     @classmethod
-    def poll(cls,context):return bool(context.scene.get(MARK) and RIG in context.scene.objects)
+    def poll(cls,context):return _ready(context.scene)
     def draw(self,context):
-        l=self.layout;r=context.scene.objects[RIG]
+        l=self.layout;r=objects(context.scene)[RIG]
         for k,t in [('gap','其他工位间隙 mm'),('softness','柔软度'),('depth','下陷上限 mm'),('recovery','回弹 s'),('viscosity','水中阻力'),('waves','水面波幅')]:l.prop(r,'["'+k+'"]',text=t,slider=True)
 
-classes=(TLF_OT_home,TLF_OT_control,TLF_OT_restart,TLF_OT_toggle,TLF_OT_key,TLF_PT_panel,TLF_PT_details,TLF_PT_settings)
-hooks=(('depsgraph_update_post',_graph),('frame_change_post',_frame),('load_post',_reset),('undo_post',_reset),('redo_post',_reset))
+classes = (TLF_OT_create, TLF_OT_bind, TLF_OT_home, TLF_OT_control, TLF_OT_restart,
+           TLF_OT_toggle, TLF_OT_key, TLF_PT_panel, TLF_PT_details, TLF_PT_settings)
+hooks = (('depsgraph_update_post', _graph), ('frame_change_pre', _before_frame),
+         ('frame_change_post', _frame), ('load_post', _reset), ('undo_post', _reset),
+         ('redo_post', _reset), ('render_init', _render_init),
+         ('render_cancel', _render_end), ('render_complete', _render_end))
+
 
 def register():
-    for c in classes:bpy.utils.register_class(c)
-    for event,fn in hooks:
-        h=getattr(bpy.app.handlers,event)
-        if fn not in h:h.append(fn)
-    if not bpy.app.background and not bpy.app.timers.is_registered(_time_step):bpy.app.timers.register(_time_step,first_interval=.05,persistent=True)
+    tag = 'TouchLabFixedV25'
+    old = bpy.app.driver_namespace.get(tag)
+    # Installed add-on and the embedded text share the same registration.
+    if getattr(bpy.types, 'TLF_PT_live', None):
+        if not old or old is unregister or __name__ == '__main__':
+            return
+        old()
+    for cls in classes:
+        bpy.utils.register_class(cls)
+    for event, fn in hooks:
+        h = getattr(bpy.app.handlers,event)
+        if fn not in h:
+            h.append(fn)
+    if not bpy.app.background and not bpy.app.timers.is_registered(_time_step):
+        bpy.app.timers.register(_time_step, first_interval=.05, persistent=True)
+    bpy.app.driver_namespace[tag] = unregister
     _reset()
+    dispatch(getattr(bpy.context, 'scene', None))
+
 
 def unregister():
-    if bpy.app.timers.is_registered(_time_step):bpy.app.timers.unregister(_time_step)
-    for event,fn in hooks:
-        h=getattr(bpy.app.handlers,event)
-        if fn in h:h.remove(fn)
-    for c in reversed(classes):bpy.utils.unregister_class(c)
+    if bpy.app.timers.is_registered(_time_step):
+        bpy.app.timers.unregister(_time_step)
+    for event, fn in hooks:
+        h = getattr(bpy.app.handlers, event)
+        if fn in h:
+            h.remove(fn)
+    for cls in reversed(classes):
+        if cls.is_registered:
+            bpy.utils.unregister_class(cls)
+    if bpy.app.driver_namespace.get('TouchLabFixedV25') is unregister:
+        bpy.app.driver_namespace.pop('TouchLabFixedV25')
     _reset()
 
-if __name__=='__main__':register()
+
+if __name__ == '__main__':
+    register()
