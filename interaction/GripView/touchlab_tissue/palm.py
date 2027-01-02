@@ -129,7 +129,7 @@ def changed(s,dg=None):
     hand,gel=roles['hand'],roles['gel']
     if any(o.mode!='OBJECT' or o.data.users!=1 or o.data.shape_keys for o in (hand,gel)):return
     sim=c.solver(flow,fixed)
-    if len(gel.data.vertices)!=len(sim.surface.direction) or len(hand.data.vertices)!=len(sim.hand):return
+    if (not s.get('tl_mount') and len(gel.data.vertices)!=len(sim.surface.direction)) or len(hand.data.vertices)!=len(sim.hand):return
     args=cfg(s)
     key=s.as_pointer()
     sig=(s.frame_current,args,hand.data.as_pointer(),gel.data.as_pointer())

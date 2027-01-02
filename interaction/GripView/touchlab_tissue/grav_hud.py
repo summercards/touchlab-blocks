@@ -124,19 +124,29 @@ def legend(ctx,cv,data,k):
     label(126,51,'%.2f s'%info['time'],13,ov.SOFT)
     rule(64)
     if wave:
-        # All dimensions are measured on the actual surface. A positive loss
-        # of height indicates flattening relative to the unloaded sphere.
-        loss=100.*(1.-info['size_z']/max(info['rest'],1.e-6))
-        label(0,86,'球高 / 横宽',13,ov.SOFT)
-        label(106,86,'单位 mm',12,ov.SOFT)
-        label(0,111,'%.1f / %.1f'%(info['size_z'],info['size_x']),17,max_width=194)
-        label(0,133,'竖向压缩',13,ov.SOFT)
-        label(106,133,'%+.1f%%'%loss,14,NORMAL)
-        label(0,155,'球底离地',13,ov.SOFT)
-        label(106,155,'%.1f mm'%info['height'],13,max_width=88)
-        _arrow(cv,at(0,173),np.array([19*k,0.]),SUPPORT,k)
-        label(28,178,'地面反力',13,SUPPORT)
-        label(106,178,'%.2f N'%info['floor'],14,SUPPORT,max_width=88)
+        if info.get('mounted'):
+            label(0,86,'组织最大位移',13,ov.SOFT)
+            label(0,111,'%.2f mm'%info['peak'],17)
+            label(0,133,'手部行程' if info['fruit'] else '板面位移',13,ov.SOFT)
+            label(106,133,'%+.1f mm'%info['movement'],14,NORMAL)
+            label(0,155,'固定处偏移',13,ov.SOFT)
+            label(106,155,'%.3f mm'%info['anchor'],13)
+            label(0,178,'接触 / 滑动',13,SUPPORT)
+            label(106,178,'%d / %d'%(len(hits),sum(h['slip'] for h in hits)),14,SUPPORT)
+        else:
+            # All dimensions are measured on the actual surface. A positive loss
+            # of height indicates flattening relative to the unloaded sphere.
+            loss=100.*(1.-info['size_z']/max(info['rest'],1.e-6))
+            label(0,86,'球高 / 横宽',13,ov.SOFT)
+            label(106,86,'单位 mm',12,ov.SOFT)
+            label(0,111,'%.1f / %.1f'%(info['size_z'],info['size_x']),17,max_width=194)
+            label(0,133,'竖向压缩',13,ov.SOFT)
+            label(106,133,'%+.1f%%'%loss,14,NORMAL)
+            label(0,155,'球底离地',13,ov.SOFT)
+            label(106,155,'%.1f mm'%info['height'],13,max_width=88)
+            _arrow(cv,at(0,173),np.array([19*k,0.]),SUPPORT,k)
+            label(28,178,'地面反力',13,SUPPORT)
+            label(106,178,'%.2f N'%info['floor'],14,SUPPORT,max_width=88)
         rule(190)
         label(0,211,info['field'],13,max_width=194)
         dx=194*k/(len(ov.PALETTE)-1)
@@ -147,7 +157,7 @@ def legend(ctx,cv,data,k):
         if compact:return
         rule(252)
         for i,(caption,value) in enumerate([
-                ('球速','%.3f m/s'%info['speed']),('质量','%.3f kg'%info['mass']),
+                ('最大相对速度' if info.get('mounted') else '球速','%.3f m/s'%info['speed']),('质量','%.3f kg'%info['mass']),
                 ('重力加速度','%.2f m/s²'%info['g']),('掌心法向力','%.2f N'%info['palm'])]):
             dy=272+20*i
             label(0,dy,caption,13,ov.SOFT)
@@ -160,7 +170,7 @@ def legend(ctx,cv,data,k):
         rule(388)
         loads=np.zeros(5)
         for h in hits:
-            if 0<=h['digit']<5:loads[h['digit']]+=np.linalg.norm(h['fn'])
+            if 0<=h['digit']<5:loads[h['digit']]+=h.get('load',np.linalg.norm(h['fn']))
         label(0,406,'各指法向力  N',12,ov.SOFT)
         for i,(name,rgb,load) in enumerate(zip(NAMES,ov.ramp(data['added']),loads)):
             label(40*i,421,name,11,ov.SOFT)
@@ -175,7 +185,7 @@ def legend(ctx,cv,data,k):
     if not pickup:rows.append(('握力指令','%.2f N'%info['grip']))
     rows.append(('静摩擦系数','%.2f'%info['mu']))
     if not pickup:rows.append(('下坠距离','%.1f mm'%info['drop']))
-    rows.append(('球速','%.3f m/s'%info['speed']))
+    rows.append(('最大相对速度' if info.get('mounted') else '球速','%.3f m/s'%info['speed']))
     for i,(caption,value) in enumerate(rows):
         dy=84+20*i
         palm=pickup and i==0 and info['palm']>0.

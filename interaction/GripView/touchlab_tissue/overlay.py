@@ -41,6 +41,9 @@ def geometry(ctx,obj,item,gel):
         item[key]=(p,edges,None,None)
         return item[key]
     faces=array(mesh.loop_triangles,'vertices',3,'i')
+    if 'soft_count' in item:
+        edges=edges[edges.max(1)<item['soft_count']]
+        faces=faces[faces.max(1)<item['soft_count']]
     normals=array(mesh.vertices,'normal',3)
     heat=item['heat']
     if len(p)!=len(heat):
