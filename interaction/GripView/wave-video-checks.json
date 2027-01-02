@@ -1,0 +1,88 @@
+{
+  "Wave.mp4": {
+    "scene": "双层软球 · 包握与落地",
+    "png_count": 241,
+    "unique_png": 241,
+    "duplicates": [],
+    "stream": {
+      "codec_name": "h264",
+      "width": 1236,
+      "height": 790,
+      "avg_frame_rate": "30/1",
+      "duration": "8.033333",
+      "nb_read_frames": "241"
+    }
+  },
+  "Wave-Forces.mp4": {
+    "scene": "双层软球 · 包握与落地",
+    "png_count": 241,
+    "unique_png": 241,
+    "duplicates": [],
+    "stream": {
+      "codec_name": "h264",
+      "width": 1236,
+      "height": 790,
+      "avg_frame_rate": "30/1",
+      "duration": "8.033333",
+      "nb_read_frames": "241"
+    }
+  },
+  "Landing.mp4": {
+    "scene": "双层软球 · 包握与落地",
+    "png_count": 241,
+    "unique_png": 241,
+    "duplicates": [],
+    "stream": {
+      "codec_name": "h264",
+      "width": 1236,
+      "height": 790,
+      "avg_frame_rate": "30/1",
+      "duration": "8.033333",
+      "nb_read_frames": "241"
+    }
+  },
+  "Landing-Speed.mp4": {
+    "scene": "双层软球 · 包握与落地",
+    "png_count": 241,
+    "unique_png": 241,
+    "duplicates": [],
+    "stream": {
+      "codec_name": "h264",
+      "width": 1236,
+      "height": 790,
+      "avg_frame_rate": "30/1",
+      "duration": "8.033333",
+      "nb_read_frames": "241"
+    }
+  },
+  "matched_geometry_frames": 482,
+  "cross_checked_times": 61,
+  "fixed_camera": "Palm | Inspection",
+  "simulation_fps": 60.0,
+  "crop_px": [
+    16,
+    16,
+    1236,
+    790
+  ],
+  "Wave-Compare.mp4": {
+    "stream": {
+      "codec_name": "h264",
+      "width": 2472,
+      "height": 790,
+      "avg_frame_rate": "30/1",
+      "duration": "8.033333",
+      "nb_read_frames": "241"
+    }
+  },
+  "Landing-Compare.mp4": {
+    "stream": {
+      "codec_name": "h264",
+      "width": 2472,
+      "height": 790,
+      "avg_frame_rate": "30/1",
+      "duration": "8.033333",
+      "nb_read_frames": "241"
+    }
+  }
+}

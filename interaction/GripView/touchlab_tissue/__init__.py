@@ -1,8 +1,8 @@
-bl_info={'name':'TouchLab Tissue | 重力与抓握碰撞','author':'TouchLab','version':(1,24,0),'blender':(4,5,0),'category':'Physics','location':'3D View > N > Tissue','description':'掌中握压实时网格、指骨与受压热图，灰模揉压、果冻与流体'}
+bl_info={'name':'TouchLab Tissue | 重力与抓握碰撞','author':'TouchLab','version':(1,25,0),'blender':(4,5,0),'category':'Physics','location':'3D View > N > Tissue','description':'掌中握压实时网格、指骨与受压热图，灰模揉压、果冻与流体'}
 import bpy, sys
 import numpy as np
 from . import clay_cycle, dome, jelly_finish, squeeze, jelly_face, pair, strawberry
-from . import handbridge, tissue_solver, jelly_bridge, palm, rupture, gravity_lab, pickup_lab
+from . import handbridge, tissue_solver, jelly_bridge, palm, rupture, gravity_lab, pickup_lab, wave_lab, mesh_impact
 
 flow=fixed=None
 _owned=[]
@@ -260,6 +260,9 @@ class TLT_PT_live(bpy.types.Panel):
     bl_label='TouchLab   /   软组织交互'
     def draw(self,context):
         s=context.scene;l=self.layout
+        l.operator('tlt.wave_ball',icon='PHYSICS')
+        mesh_impact.panel(l,s)
+        if s.get('tl_wave'):return wave_lab.panel(l,s)
         l.operator('tlt.table_pickup',icon='HAND')
         if s.get('tl_pickup'):return pickup_lab.panel(l,s)
         l.operator('tlt.gravity_lab',icon='PHYSICS')
@@ -405,6 +408,8 @@ def register():
     palm.hooks(True)
     gravity_lab.hooks(True)
     pickup_lab.hooks(True)
+    wave_lab.hooks(True)
+    mesh_impact.hooks(True)
     bpy.utils.register_class(rupture.TLT_OT_crush620)
     for cls in clay_cycle.classes:bpy.utils.register_class(cls)
     pair.hooks(True)
@@ -415,6 +420,8 @@ def unregister():
     global _orig
     if _orig is None:return
     bpy.utils.unregister_class(rupture.TLT_OT_crush620)
+    mesh_impact.hooks(False)
+    wave_lab.hooks(False)
     pickup_lab.hooks(False)
     gravity_lab.hooks(False)
     palm.hooks(False)

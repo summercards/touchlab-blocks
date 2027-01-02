@@ -93,7 +93,8 @@ def panel(layout,s):
         row=box.row(align=True)
         row.prop(o,'contacts',toggle=True)
         row.prop(o,'arrows',toggle=True)
-        box.label(text='指骨为法向力，球面为接触分布')
+        if s.get('tl_wave'):box.label(text='指骨显示法向力，球面读数可切换')
+        else:box.label(text='指骨为法向力，球面为接触分布')
     else:box.label(text='指骨表示加力，球面表示相对受压')
     box.label(text='蓝 → 青 → 黄 → 红，逐渐增强')
 

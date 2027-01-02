@@ -18,6 +18,8 @@ def clear():
     _runs.clear()
     from . import pickup_lab
     pickup_lab.clear()
+    from . import wave_lab
+    wave_lab.clear()
 def config(s):
     return Settings(**{k:float(np.clip(s['tg_'+k],lo,hi)) for k,_,lo,hi in SPECS},
                     gains=tuple(float(np.clip(s['tg_f%d'%i],0,1)) for i in range(5)))
@@ -107,6 +109,9 @@ def display(s,sim,cache):
             added=np.clip(r['normal'][:15].reshape(5,3).sum(1)/5.,0.,1.))
     return cache[1]
 def state(s):
+    if s.get('tl_wave'):
+        from . import wave_lab
+        return wave_lab.state(s)
     if s.get('tl_pickup'):
         from . import pickup_lab
         return pickup_lab.state(s)
@@ -114,6 +119,9 @@ def state(s):
     sim=c.solver(flow,fixed)
     return display(s,sim,solve(s,sim))
 def update(s,sim,roles):
+    if s.get('tl_wave'):
+        from . import wave_lab
+        return wave_lab.update(s,sim,roles)
     if s.get('tl_pickup'):
         from . import pickup_lab
         return pickup_lab.update(s,sim,roles)

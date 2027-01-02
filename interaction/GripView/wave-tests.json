@@ -1,0 +1,154 @@
+{
+  "first_touch_s": 2.4333333333333336,
+  "min_height_mm": 95.28803253173828,
+  "width_at_min_mm": 142.0838623046875,
+  "min_height_time_s": 2.4583333333333335,
+  "floor_peak_N": 38.297915616841394,
+  "end_height_mm": 116.59813690185547,
+  "end_floor_N": 4.515460723218309,
+  "max_volume_error": 7.989811009467829e-06,
+  "held_clearance_mm": 95.01237487792969,
+  "hold_palm_N": 3.0645270408654843,
+  "controls": {
+    "no_grip": {
+      "final_height_mm": 116.43220520019531,
+      "floor_N": 4.512599999073887,
+      "center_at_2s_mm": 53.39833145789212,
+      "peak_floor_N": 7.397568318937205,
+      "max_deep_mm": 2.8807402662254833,
+      "max_skin_mm": 8.045108590200932,
+      "params": {
+        "grip": 0
+      },
+      "steps_s": 720.0
+    },
+    "slick": {
+      "final_height_mm": 116.46067810058594,
+      "floor_N": 4.5239758429539165,
+      "center_at_2s_mm": 53.668615032307066,
+      "peak_floor_N": 13.375015925697342,
+      "max_deep_mm": 7.10869524775562,
+      "max_skin_mm": 25.866265500873293,
+      "params": {
+        "mu": 0.18
+      },
+      "steps_s": 720.0
+    },
+    "hold": {
+      "final_height_mm": 129.44190979003906,
+      "floor_N": 0.0,
+      "center_at_2s_mm": 160.78972051008392,
+      "peak_floor_N": 17.74336153102175,
+      "max_deep_mm": 7.574387996957578,
+      "max_skin_mm": 26.39365339219831,
+      "params": {
+        "release": false
+      },
+      "steps_s": 720.0
+    },
+    "zero_gravity": {
+      "final_height_mm": 127.8914794921875,
+      "floor_N": 0.0,
+      "center_at_2s_mm": 182.0,
+      "peak_floor_N": 0.0,
+      "max_deep_mm": 0.0,
+      "max_skin_mm": 0.0,
+      "params": {
+        "drop": true,
+        "g": 0
+      },
+      "steps_s": 720.0
+    },
+    "light": {
+      "final_height_mm": 119.07148742675781,
+      "floor_N": 2.7467999354741552,
+      "center_at_2s_mm": 55.70236005117759,
+      "peak_floor_N": 42.78133267061016,
+      "max_deep_mm": 9.178157766955891,
+      "max_skin_mm": 14.84287009951378,
+      "params": {
+        "drop": true,
+        "mass": 0.28
+      },
+      "steps_s": 1440.0
+    },
+    "normal": {
+      "final_height_mm": 116.43220520019531,
+      "floor_N": 4.512600000134696,
+      "center_at_2s_mm": 53.395730321998386,
+      "peak_floor_N": 47.10297152071433,
+      "max_deep_mm": 10.146116161239293,
+      "max_skin_mm": 17.617967095097306,
+      "params": {
+        "drop": true
+      },
+      "steps_s": 720.0
+    },
+    "heavy": {
+      "final_height_mm": 113.84708404541016,
+      "floor_N": 7.063199997955101,
+      "center_at_2s_mm": 51.258286451565624,
+      "peak_floor_N": 59.26671121702367,
+      "max_deep_mm": 11.614565956060323,
+      "max_skin_mm": 19.421243594935508,
+      "params": {
+        "drop": true,
+        "mass": 0.72
+      },
+      "steps_s": 720.0
+    },
+    "damped": {
+      "final_height_mm": 116.43220520019531,
+      "floor_N": 4.512600000000001,
+      "center_at_2s_mm": 53.39572630406818,
+      "peak_floor_N": 66.80311517205081,
+      "max_deep_mm": 9.878262866371982,
+      "max_skin_mm": 17.69774135159748,
+      "params": {
+        "drop": true,
+        "damping": 1.8
+      },
+      "steps_s": 1440.0
+    },
+    "no_coupling": {
+      "final_height_mm": 114.41104125976562,
+      "floor_N": 4.512599028328623,
+      "center_at_2s_mm": 52.10950786670303,
+      "peak_floor_N": 43.30474652856475,
+      "max_deep_mm": 0.0,
+      "max_skin_mm": 22.21241219895695,
+      "params": {
+        "drop": true,
+        "coupling": 0.0
+      },
+      "steps_s": 720.0
+    },
+    "double_rate": {
+      "final_height_mm": 116.60194396972656,
+      "floor_N": 4.511452841584813,
+      "center_at_2s_mm": 160.79471780922904,
+      "peak_floor_N": 36.75787045982071,
+      "max_deep_mm": 9.869870951839246,
+      "max_skin_mm": 26.40811700726089,
+      "params": {},
+      "steps_s": 1440.0
+    },
+    "stiff_light": {
+      "final_height_mm": 121.90253448486328,
+      "floor_N": 2.1582,
+      "center_at_2s_mm": 58.17852993450994,
+      "peak_floor_N": 48.46967737839707,
+      "max_deep_mm": 2.223807904919025,
+      "max_skin_mm": 11.49284660113992,
+      "params": {
+        "drop": true,
+        "height": 0.18,
+        "tension": 2.4,
+        "damping": 2.5,
+        "mass": 0.22
+      },
+      "steps_s": 3600.0
+    }
+  },
+  "legacy_pickup": true
+}
