@@ -1,0 +1,416 @@
+{
+ "cases": [
+  {
+   "case": 1,
+   "frames": 180,
+   "title": "平放 · 摇板",
+   "mesh_sha": "68e49ffa2d93f6b7bf6260c76221ef5ae77a094886008a13ad02f300173f0a77"
+  },
+  {
+   "case": 2,
+   "frames": 180,
+   "title": "竖直 · 摇板",
+   "mesh_sha": "0d08943bcdb807fa1f767b4fe188720f59720239fdaf9ce2628eb65aef64e262"
+  },
+  {
+   "case": 3,
+   "frames": 180,
+   "title": "斜置 · 摇板",
+   "mesh_sha": "ce447f03e54c21003bb037884cbabbfe693f8128a9e19a1dea20cf96be284502"
+  },
+  {
+   "case": 4,
+   "frames": 180,
+   "title": "倒挂 · 摇板",
+   "mesh_sha": "435902cba1fe9caeefcc84c97dff88d1619c4dd57c703c41bbe0ed5ff4e235b0"
+  },
+  {
+   "case": 5,
+   "frames": 180,
+   "title": "平放 · 握住加力",
+   "mesh_sha": "3c4ee45608d6894f45fa7edc34d09f7a92471abe2eb97d7d26d93a2ab7ad8b9d"
+  },
+  {
+   "case": 6,
+   "frames": 180,
+   "title": "竖直 · 握住加力",
+   "mesh_sha": "8d1d840af567e5bfe73ec19a366fc27d88dc34921dd79e1e8debea11417c79b5"
+  },
+  {
+   "case": 7,
+   "frames": 180,
+   "title": "斜置 · 握住加力",
+   "mesh_sha": "a1e375d7e93be28d016fe1317d57970737276a99a129e77b19e3784c21d12bde"
+  },
+  {
+   "case": 8,
+   "frames": 180,
+   "title": "倒挂 · 握住加力",
+   "mesh_sha": "35f821159a45345dd4e0914d65f2e5a53826e8735276dad4c7751e884e6f6854"
+  },
+  {
+   "case": 9,
+   "frames": 180,
+   "title": "平放 · 重揉",
+   "mesh_sha": "a97b65cd113fe8ac2893da08b3250c8622602be463e0b3b0037152a4af4f2f9a"
+  },
+  {
+   "case": 10,
+   "frames": 180,
+   "title": "竖直 · 重揉",
+   "mesh_sha": "dfbb17ee6585658c2aa103073e6294706cc509d929250f1f2fb20c230b20de56"
+  },
+  {
+   "case": 11,
+   "frames": 180,
+   "title": "斜置 · 重揉",
+   "mesh_sha": "0222214260a81986eb39698c7b9ffa7dddced898275768a71da760e07f5b4ad5"
+  },
+  {
+   "case": 12,
+   "frames": 180,
+   "title": "倒挂 · 重揉",
+   "mesh_sha": "064ace15932582e8aeeb9bf641baf7209f52c4085be8cdbbff4e27db3613e41f"
+  },
+  {
+   "case": 13,
+   "frames": 180,
+   "title": "平放 · 握住摇板",
+   "mesh_sha": "bab850073cb2ca16e2c8a2d15bf2890a741943068c45af1dfef03abe819be239"
+  },
+  {
+   "case": 14,
+   "frames": 180,
+   "title": "竖直 · 握住摇板",
+   "mesh_sha": "41cca745a8615d93a5a8504b92583673e6c2320062ce077c7a2dfdbf899b5ea7"
+  },
+  {
+   "case": 15,
+   "frames": 180,
+   "title": "斜置 · 握住摇板",
+   "mesh_sha": "971ddd2893169f128bff6c246152d7d1bb2d2daec65cb4f9527377a5d567cd86"
+  },
+  {
+   "case": 16,
+   "frames": 180,
+   "title": "倒挂 · 握住摇板",
+   "mesh_sha": "7cd0d2ea3b2c1036ba02298ece88c45c6f97047e237ad0f531a770920c6c1221"
+  },
+  {
+   "case": 17,
+   "frames": 180,
+   "title": "平放 · 摇板重揉",
+   "mesh_sha": "3cad14602f5701379ee179f745d247e6e07443b9d2803e9c35ebb97815401a21"
+  },
+  {
+   "case": 18,
+   "frames": 180,
+   "title": "竖直 · 摇板重揉",
+   "mesh_sha": "1867ef666dbbf2c59845fc4d5b99092e764a38d733cc7b4cdde1b2fc1616de6d"
+  },
+  {
+   "case": 19,
+   "frames": 180,
+   "title": "斜置 · 摇板重揉",
+   "mesh_sha": "4a0ed655e74152f628fab5bbdb4c75ebfe1228bca55dfd214dce5d3f20b59bee"
+  },
+  {
+   "case": 20,
+   "frames": 180,
+   "title": "倒挂 · 摇板重揉",
+   "mesh_sha": "16f9073a3a2ca0cded241c9594f6368adaded62fdab63664f58c46315c5d0b05"
+  },
+  {
+   "case": 21,
+   "frames": 180,
+   "title": "香蕉 · 普通握持",
+   "mesh_sha": "ce2f1c08ce2a0f98dc20ceaa46c41390dd611c902809c3d81720c964738c95a5"
+  },
+  {
+   "case": 22,
+   "frames": 180,
+   "title": "香蕉 · 握压滑动",
+   "mesh_sha": "21ef316a1b6337ca1bc264e8f15da6fb66fbf6f867275fda16466366d83e27d6"
+  }
+ ],
+ "output": {
+  "programs": [],
+  "stream_groups": [],
+  "streams": [
+   {
+    "codec_name": "h264",
+    "width": 1920,
+    "height": 1080,
+    "r_frame_rate": "60/1",
+    "duration": "147.200000",
+    "nb_read_frames": "8832"
+   },
+   {
+    "codec_name": "aac",
+    "r_frame_rate": "0/0",
+    "duration": "147.200000",
+    "nb_read_frames": "6900"
+   },
+   {
+    "codec_name": "bin_data",
+    "r_frame_rate": "0/0",
+    "duration": "147.200000"
+   }
+  ],
+  "chapters": [
+   {
+    "id": 0,
+    "time_base": "1/1000",
+    "start": 0,
+    "start_time": "0.000000",
+    "end": 6000,
+    "end_time": "6.000000",
+    "tags": {
+     "title": "平放 · 摇板"
+    }
+   },
+   {
+    "id": 1,
+    "time_base": "1/1000",
+    "start": 6000,
+    "start_time": "6.000000",
+    "end": 12000,
+    "end_time": "12.000000",
+    "tags": {
+     "title": "竖直 · 摇板"
+    }
+   },
+   {
+    "id": 2,
+    "time_base": "1/1000",
+    "start": 12000,
+    "start_time": "12.000000",
+    "end": 18000,
+    "end_time": "18.000000",
+    "tags": {
+     "title": "斜置 · 摇板"
+    }
+   },
+   {
+    "id": 3,
+    "time_base": "1/1000",
+    "start": 18000,
+    "start_time": "18.000000",
+    "end": 24000,
+    "end_time": "24.000000",
+    "tags": {
+     "title": "倒挂 · 摇板"
+    }
+   },
+   {
+    "id": 4,
+    "time_base": "1/1000",
+    "start": 24000,
+    "start_time": "24.000000",
+    "end": 30000,
+    "end_time": "30.000000",
+    "tags": {
+     "title": "平放 · 握住加力"
+    }
+   },
+   {
+    "id": 5,
+    "time_base": "1/1000",
+    "start": 30000,
+    "start_time": "30.000000",
+    "end": 36000,
+    "end_time": "36.000000",
+    "tags": {
+     "title": "竖直 · 握住加力"
+    }
+   },
+   {
+    "id": 6,
+    "time_base": "1/1000",
+    "start": 36000,
+    "start_time": "36.000000",
+    "end": 42000,
+    "end_time": "42.000000",
+    "tags": {
+     "title": "斜置 · 握住加力"
+    }
+   },
+   {
+    "id": 7,
+    "time_base": "1/1000",
+    "start": 42000,
+    "start_time": "42.000000",
+    "end": 48000,
+    "end_time": "48.000000",
+    "tags": {
+     "title": "倒挂 · 握住加力"
+    }
+   },
+   {
+    "id": 8,
+    "time_base": "1/1000",
+    "start": 48000,
+    "start_time": "48.000000",
+    "end": 54000,
+    "end_time": "54.000000",
+    "tags": {
+     "title": "平放 · 重揉"
+    }
+   },
+   {
+    "id": 9,
+    "time_base": "1/1000",
+    "start": 54000,
+    "start_time": "54.000000",
+    "end": 60000,
+    "end_time": "60.000000",
+    "tags": {
+     "title": "竖直 · 重揉"
+    }
+   },
+   {
+    "id": 10,
+    "time_base": "1/1000",
+    "start": 60000,
+    "start_time": "60.000000",
+    "end": 66000,
+    "end_time": "66.000000",
+    "tags": {
+     "title": "斜置 · 重揉"
+    }
+   },
+   {
+    "id": 11,
+    "time_base": "1/1000",
+    "start": 66000,
+    "start_time": "66.000000",
+    "end": 72000,
+    "end_time": "72.000000",
+    "tags": {
+     "title": "倒挂 · 重揉"
+    }
+   },
+   {
+    "id": 12,
+    "time_base": "1/1000",
+    "start": 72000,
+    "start_time": "72.000000",
+    "end": 78000,
+    "end_time": "78.000000",
+    "tags": {
+     "title": "平放 · 握住摇板"
+    }
+   },
+   {
+    "id": 13,
+    "time_base": "1/1000",
+    "start": 78000,
+    "start_time": "78.000000",
+    "end": 84000,
+    "end_time": "84.000000",
+    "tags": {
+     "title": "竖直 · 握住摇板"
+    }
+   },
+   {
+    "id": 14,
+    "time_base": "1/1000",
+    "start": 84000,
+    "start_time": "84.000000",
+    "end": 90000,
+    "end_time": "90.000000",
+    "tags": {
+     "title": "斜置 · 握住摇板"
+    }
+   },
+   {
+    "id": 15,
+    "time_base": "1/1000",
+    "start": 90000,
+    "start_time": "90.000000",
+    "end": 96000,
+    "end_time": "96.000000",
+    "tags": {
+     "title": "倒挂 · 握住摇板"
+    }
+   },
+   {
+    "id": 16,
+    "time_base": "1/1000",
+    "start": 96000,
+    "start_time": "96.000000",
+    "end": 102000,
+    "end_time": "102.000000",
+    "tags": {
+     "title": "平放 · 摇板重揉"
+    }
+   },
+   {
+    "id": 17,
+    "time_base": "1/1000",
+    "start": 102000,
+    "start_time": "102.000000",
+    "end": 108000,
+    "end_time": "108.000000",
+    "tags": {
+     "title": "竖直 · 摇板重揉"
+    }
+   },
+   {
+    "id": 18,
+    "time_base": "1/1000",
+    "start": 108000,
+    "start_time": "108.000000",
+    "end": 114000,
+    "end_time": "114.000000",
+    "tags": {
+     "title": "斜置 · 摇板重揉"
+    }
+   },
+   {
+    "id": 19,
+    "time_base": "1/1000",
+    "start": 114000,
+    "start_time": "114.000000",
+    "end": 120000,
+    "end_time": "120.000000",
+    "tags": {
+     "title": "倒挂 · 摇板重揉"
+    }
+   },
+   {
+    "id": 20,
+    "time_base": "1/1000",
+    "start": 120000,
+    "start_time": "120.000000",
+    "end": 126000,
+    "end_time": "126.000000",
+    "tags": {
+     "title": "香蕉 · 普通握持"
+    }
+   },
+   {
+    "id": 21,
+    "time_base": "1/1000",
+    "start": 126000,
+    "start_time": "126.000000",
+    "end": 132000,
+    "end_time": "132.000000",
+    "tags": {
+     "title": "香蕉 · 握压滑动"
+    }
+   },
+   {
+    "id": 22,
+    "time_base": "1/1000",
+    "start": 132000,
+    "start_time": "132.000000",
+    "end": 147200,
+    "end_time": "147.200000",
+    "tags": {
+     "title": "果冻铸币厂 V6.20 · 捏爆史莱姆"
+    }
+   }
+  ]
+ }
+}
