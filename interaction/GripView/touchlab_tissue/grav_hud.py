@@ -1,0 +1,152 @@
+"""Viewport diagnostics for the gravity lab. All loads come from the current step."""
+import blf
+import gpu
+import numpy as np
+from . import overlay as ov
+from .cushion import NAMES
+
+NORMAL=(.15,.94,1.,1.)
+FRICTION=(1.,.40,.86,1.)
+SLIDE=(1.,.66,.14,1.)
+MINT=(.34,.94,.70,1.)
+RULE=(.18,.26,.38,1.)
+
+
+def _mark(cv,xy,slip,k):
+    if slip:
+        for radius,color in [(7,ov.INK),(5,SLIDE)]:
+            a=np.array([radius*k,0.])
+            b=a[::-1]
+            cv.quad(xy+a,xy+b,xy-a,xy-b,color)
+    else:
+        cv.disk(xy,5.8*k,ov.INK)
+        cv.disk(xy,3.6*k,ov.WHITE)
+
+
+def _arrow(cv,start,vector,color,k):
+    length=np.linalg.norm(vector)
+    if not np.isfinite(length) or length<2*k:return
+    direction=vector/length
+    end=start+min(length,62*k)*direction
+    half=min(length*.28,4.5*k)
+    base=end-2.*half*direction
+    offset=half*np.array([-direction[1],direction[0]])
+    for extra,col in [(1.4*k,ov.INK),(0.,color)]:
+        cv.segment(start,base+direction*half,2.4*k+2*extra,col)
+        flank=offset*(1+1.35*extra/half)
+        tip=end+2*extra*direction
+        cv.quad(base+flank-extra*direction,tip,base-flank-extra*direction,base,col)
+
+
+def _contacts(ctx,cv,items,o,k):
+    """Project only visible origins. A force parallel to the view has no arrow."""
+    matrix=np.asarray(ctx.region_data.perspective_matrix,dtype=float)
+    half=np.array([ctx.region.width,ctx.region.height])*.5
+    points=[]
+    for hit in items:
+        q=matrix[:,:3]@hit['pos']+matrix[:,3]
+        if not np.isfinite(q).all() or q[3]<=1.e-7 or np.any(abs(q[:3])>q[3]):continue
+        ndc=q[:2]/q[3]
+        xy=(ndc+1)*half
+        if o.arrows:
+            # Local screen-space derivative at the contact, in px/mm. This
+            # avoids projecting a vector endpoint behind a perspective camera.
+            jac=(matrix[:2,:3]-ndc[:,None]*matrix[3,:3])*half[:,None]/q[3]
+            for key,color in [('fn',NORMAL),('ft',FRICTION)]:
+                _arrow(cv,xy,jac@hit[key]*7.,color,k)
+        if o.contacts:points.append((xy,hit['slip']))
+    for xy,slip in points:_mark(cv,xy,slip,k)
+
+
+def legend(ctx,cv,data,k):
+    info=data['info']
+    left=max([0]+[v.width for v in ctx.area.regions if v.type=='TOOLS' and v.width>2])
+    width=ctx.region.width-left
+    if width<360 or ctx.region.height<240:return
+    compact=ctx.region.height<420 or width<610
+    height=204 if compact else 416
+    k=min(k,(ctx.region.height-32)/height,max(.75,width/1000))
+    x=left+14*k
+    y=16*k
+    cv.rect(x,y,222*k,height*k,(.023,.047,.093,.95))
+    cv.rect(x,y+(height-2)*k,222*k,2*k,NORMAL)
+    x+=14*k
+    top=y+height*k
+    def at(dx,dy):
+        return np.array([x+dx*k,top-dy*k])
+    def label(dx,dy,text,size=13,color=ov.WHITE,max_width=0):
+        if max_width:
+            blf.size(0,round(size*k))
+            if blf.dimensions(0,text)[0]>max_width*k:
+                while text and blf.dimensions(0,text+'…')[0]>max_width*k:text=text[:-1]
+                text+='…'
+        cv.text(*at(dx,dy),size*k,text,color)
+    def rule(dy):
+        cv.rect(*at(0,dy),194*k,k,RULE)
+    hits=info['contacts']
+    label(0,28,str(info['name']),16,max_width=194)
+    label(0,51,info['status'],14,MINT if hits else SLIDE,110)
+    label(126,51,'%.2f s'%info['time'],13,ov.SOFT)
+    rule(64)
+    for i,(caption,value) in enumerate([
+            ('质量','%.3f kg'%info['mass']),('重力加速度','%.2f m/s²'%info['g']),
+            ('握力指令','%.2f N'%info['grip']),('静摩擦系数','%.2f'%info['mu']),
+            ('下坠距离','%.1f mm'%info['drop']),('球速','%.3f m/s'%info['speed'])]):
+        dy=84+20*i
+        label(0,dy,caption,13,ov.SOFT)
+        label(95,dy,value,13,max_width=99)
+    if compact:return
+    rule(198)
+    for i,(title,key,color) in enumerate([('法向力','normal',NORMAL),('摩擦力','friction',FRICTION)]):
+        dy=220+22*i
+        _arrow(cv,at(0,dy-5),np.array([19*k,0.]),color,k)
+        label(28,dy,title+'总量',13,color)
+        label(122,dy,'%.2f N'%info[key],13,max_width=72)
+    count=sum(bool(h['slip']) for h in hits)
+    for dx,slip,text in [(5,False,'静接触  %d'%(len(hits)-count)),(112,True,'滑动  %d'%count)]:
+        _mark(cv,at(dx,262),slip,k)
+        label(dx+12,267,text,12)
+    rule(281)
+    label(0,300,'各指法向力',12,ov.SOFT)
+    label(138,300,'单位 N',12,ov.SOFT)
+    loads=np.zeros(5)
+    for hit in hits:
+        digit=hit['digit']
+        if 0<=digit<5:loads[digit]+=np.linalg.norm(hit['fn'])
+    for i,(name,rgb,amount) in enumerate(zip(NAMES,ov.ramp(data['added']),data['added'])):
+        dy=321+20*i
+        label(0,dy,name,12)
+        cv.rect(*at(49,dy-2),85*k,6*k,RULE)
+        cv.rect(*at(49,dy-2),85*k*np.clip(amount,0.,1.),6*k,(*rgb,1.))
+        label(145,dy,'%.2f'%loads[i],12,max_width=49)
+
+
+def draw(ctx,o,roles,data):
+    k=max(.78,min(1.65,ctx.region.height/740))
+    cv=ov.Canvas()
+    if o.bones and roles['hand'].visible_get(viewport=ctx.space_data):
+        ov.skeleton(ctx,cv,roles['hand'],data,k)
+    if (o.contacts or o.arrows) and roles['gel'].visible_get(viewport=ctx.space_data):
+        _contacts(ctx,cv,data['info']['contacts'],o,k)
+    if o.legend:legend(ctx,cv,data,k)
+    if o.arrows:
+        m=np.asarray(ctx.region_data.perspective_matrix,dtype=float)
+        q=m[:,:3]@data['info']['center']+m[:,3]
+        if q[3]>1.e-7 and np.all(abs(q[:3])<=q[3]):
+            half=np.array([ctx.region.width,ctx.region.height])*.5
+            xy=(1.+q[:2]/q[3])*half
+            weight=data['info']['mass']*data['info']['g']
+            direction=-(m[:2,2]-q[:2]*m[3,2]/q[3])*half/q[3]
+            _arrow(cv,xy,direction*weight*7.,(1.,.89,.32,1.),k)
+            cv.disk(xy,k*4,ov.INK)
+            cv.disk(xy,k*2.5,(1.,.89,.32,1.))
+            cv.rect(xy[0]+7*k,xy[1]-20*k,67*k,20*k,(.02,.04,.09,.88))
+            cv.text(xy[0]+11*k,xy[1]-15*k,11*k,'G %.2f N'%weight,(1.,.89,.32,1.))
+    old=(gpu.state.blend_get(),gpu.state.depth_test_get())
+    try:
+        gpu.state.depth_test_set('NONE')
+        gpu.state.blend_set('ALPHA')
+        cv.draw()
+    finally:
+        gpu.state.blend_set(old[0])
+        gpu.state.depth_test_set(old[1])

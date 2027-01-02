@@ -1,0 +1,94 @@
+{
+  "Gravity-01.mp4": {
+    "scene": "01 朝上 · 基准",
+    "png_count": 121,
+    "unique_png": 121,
+    "duplicates": [],
+    "stream": {
+      "codec_name": "h264",
+      "width": 1268,
+      "height": 822,
+      "avg_frame_rate": "30/1",
+      "duration": "4.033008",
+      "nb_read_frames": "121"
+    }
+  },
+  "Gravity-02.mp4": {
+    "scene": "02 横握 · 基准",
+    "png_count": 121,
+    "unique_png": 121,
+    "duplicates": [],
+    "stream": {
+      "codec_name": "h264",
+      "width": 1268,
+      "height": 822,
+      "avg_frame_rate": "30/1",
+      "duration": "4.033333",
+      "nb_read_frames": "121"
+    }
+  },
+  "Gravity-03.mp4": {
+    "scene": "03 朝下 · 基准",
+    "png_count": 121,
+    "unique_png": 121,
+    "duplicates": [],
+    "stream": {
+      "codec_name": "h264",
+      "width": 1268,
+      "height": 822,
+      "avg_frame_rate": "30/1",
+      "duration": "4.033333",
+      "nb_read_frames": "121"
+    }
+  },
+  "Gravity-04.mp4": {
+    "scene": "04 朝下 · 增摩",
+    "png_count": 121,
+    "unique_png": 121,
+    "duplicates": [],
+    "stream": {
+      "codec_name": "h264",
+      "width": 1268,
+      "height": 822,
+      "avg_frame_rate": "30/1",
+      "duration": "4.033333",
+      "nb_read_frames": "121"
+    }
+  },
+  "Gravity-05.mp4": {
+    "scene": "05 朝下 · 加力",
+    "png_count": 121,
+    "unique_png": 121,
+    "duplicates": [],
+    "stream": {
+      "codec_name": "h264",
+      "width": 1268,
+      "height": 822,
+      "avg_frame_rate": "30/1",
+      "duration": "4.033333",
+      "nb_read_frames": "121"
+    }
+  },
+  "Gravity-06.mp4": {
+    "scene": "06 朝下 · 轻球",
+    "png_count": 121,
+    "unique_png": 121,
+    "duplicates": [],
+    "stream": {
+      "codec_name": "h264",
+      "width": 1268,
+      "height": 822,
+      "avg_frame_rate": "30/1",
+      "duration": "4.033333",
+      "nb_read_frames": "121"
+    }
+  },
+  "Gravity.mp4": {
+    "codec_name": "h264",
+    "width": 1268,
+    "height": 822,
+    "avg_frame_rate": "30/1",
+    "duration": "24.200000",
+    "nb_read_frames": "726"
+  }
+}

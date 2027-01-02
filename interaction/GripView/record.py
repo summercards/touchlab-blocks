@@ -8,7 +8,7 @@ temp=tempfile.TemporaryDirectory()
 with zipfile.ZipFile(root/'touchlab_tissue.zip') as z:z.extractall(temp.name)
 sys.path.insert(0,temp.name)
 t=addon_utils.enable('touchlab_tissue',default_set=True)
-assert t and t.bl_info['version']==(1,22,0) and temp.name in t.__file__
+assert t and t.bl_info['version']==(1,23,0) and temp.name in t.__file__
 from touchlab_tissue import monitor
 bpy.ops.wm.open_mainfile(filepath=str(root/'GripView.blend'))
 (root/'frames').mkdir(exist_ok=True)

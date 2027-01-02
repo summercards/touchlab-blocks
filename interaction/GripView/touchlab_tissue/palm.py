@@ -116,6 +116,8 @@ def build(context):
 def clear(*args):
     _cache.clear()
     monitor.clear()
+    from . import gravity_lab
+    gravity_lab.clear()
 
 @persistent
 def changed(s,dg=None):
@@ -131,9 +133,13 @@ def changed(s,dg=None):
     args=cfg(s)
     key=s.as_pointer()
     sig=(s.frame_current,args,hand.data.as_pointer(),gel.data.as_pointer())
-    if key in _cache and sig==_cache[key][0]:return
+    if not s.get('tl_gravity') and key in _cache and sig==_cache[key][0]:return
     _busy=True
     try:
+        if s.get('tl_gravity'):
+            from . import gravity_lab
+            gravity_lab.update(s,sim,roles)
+            return
         points,h,stats,*_=sim.evaluate(s.frame_current,*args)
         flow.put(hand.data,c.world(h),moving=True)
         flow.put(gel.data,c.world(points),moving=True)

@@ -24,6 +24,8 @@ class TLViewOptions(bpy.types.PropertyGroup):
     heat:flag('球面受压')
     bones:flag('指骨线条')
     legend:flag('状态与色标')
+    contacts:flag('碰撞点')
+    arrows:flag('接触力箭头')
     alpha:bpy.props.FloatProperty(name='网格浓度',min=.05,max=1.,default=.48,update=redraw)
 
 def record(s,sim,stats,points):
@@ -41,6 +43,9 @@ def forget(s):
 def state(s):
     from . import palm,flow,fixed,rupture
     if not s or not s.get('palm620'):return
+    if s.get('tl_gravity'):
+        from . import gravity_lab
+        return gravity_lab.state(s)
     key=s.as_pointer()
     item=_states.get(key)
     if not s.get('palm620_baked'):
@@ -84,7 +89,12 @@ def panel(layout,s):
     box.prop(o,'legend')
     if s.get('palm620_baked') and 'tl_discharge_ml' not in s and s.as_pointer() not in _legacy:
         box.operator('tlt.recover_load')
-    box.label(text='指骨表示加力，球面表示相对受压')
+    if s.get('tl_gravity'):
+        row=box.row(align=True)
+        row.prop(o,'contacts',toggle=True)
+        row.prop(o,'arrows',toggle=True)
+        box.label(text='指骨为法向力，球面为接触分布')
+    else:box.label(text='指骨表示加力，球面表示相对受压')
     box.label(text='蓝 → 青 → 黄 → 红，逐渐增强')
 
 @persistent

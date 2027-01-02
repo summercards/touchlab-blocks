@@ -1,8 +1,8 @@
-bl_info={'name':'TouchLab Tissue | 掌中握压与受力显示','author':'TouchLab','version':(1,22,0),'blender':(4,5,0),'category':'Physics','location':'3D View > N > Tissue','description':'掌中握压实时网格、指骨与受压热图，灰模揉压、果冻与流体'}
+bl_info={'name':'TouchLab Tissue | 重力与抓握碰撞','author':'TouchLab','version':(1,23,0),'blender':(4,5,0),'category':'Physics','location':'3D View > N > Tissue','description':'掌中握压实时网格、指骨与受压热图，灰模揉压、果冻与流体'}
 import bpy, sys
 import numpy as np
 from . import clay_cycle, dome, jelly_finish, squeeze, jelly_face, pair, strawberry
-from . import handbridge, tissue_solver, jelly_bridge, palm, rupture
+from . import handbridge, tissue_solver, jelly_bridge, palm, rupture, gravity_lab
 
 flow=fixed=None
 _owned=[]
@@ -260,6 +260,8 @@ class TLT_PT_live(bpy.types.Panel):
     bl_label='TouchLab   /   软组织交互'
     def draw(self,context):
         s=context.scene;l=self.layout
+        l.operator('tlt.gravity_lab',icon='PHYSICS')
+        if s.get('tl_gravity'):return gravity_lab.panel(l,s)
         l.operator('tlt.palm620',icon='HAND')
         if s.get('palm620'):
             l.operator('tlt.crush620')
@@ -399,6 +401,7 @@ def register():
     flow.signature=_signature
     clay_cycle.hooks(True)
     palm.hooks(True)
+    gravity_lab.hooks(True)
     bpy.utils.register_class(rupture.TLT_OT_crush620)
     for cls in clay_cycle.classes:bpy.utils.register_class(cls)
     pair.hooks(True)
@@ -409,6 +412,7 @@ def unregister():
     global _orig
     if _orig is None:return
     bpy.utils.unregister_class(rupture.TLT_OT_crush620)
+    gravity_lab.hooks(False)
     palm.hooks(False)
     clay_cycle.hooks(False)
     for cls in reversed(clay_cycle.classes):bpy.utils.unregister_class(cls)

@@ -143,7 +143,7 @@ def skeleton(ctx,cv,ob,data,scale):
             rad=(5.5 if j==0 else 4.5)*scale
             cv.disk(pt,rad+1.6*scale,INK)
             cv.disk(pt,rad,rgb)
-            if j!=3:cv.disk(pt,rad*.48,WHITE)
+            if j!=len(pts)-1:cv.disk(pt,rad*.48,WHITE)
 
 def legend(ctx,cv,data,k):
     # Anchor clear of the toolbar and use the space inside the view's safe area.
@@ -180,6 +180,9 @@ def lines():
     values=context()
     if not values:return
     ctx,o,roles,data=values
+    if 'info' in data:
+        from . import grav_hud
+        return grav_hud.draw(ctx,o,roles,data)
     k=max(.78,min(1.65,ctx.region.height/740))
     canvas=Canvas()
     if o.bones and roles['hand'].visible_get(viewport=ctx.space_data):
