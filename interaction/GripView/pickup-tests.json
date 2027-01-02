@@ -1,0 +1,61 @@
+{
+  "lift_frame": 65,
+  "first_palm": 38,
+  "min_palm_N": 5.694533024205482,
+  "maximum_gap_mm": 0.07925903797149658,
+  "min_hand_height_mm": 0.630325973033905,
+  "max_length_error_mm": 6.347522576999332e-05,
+  "max_volume_error": 7.997925941749529e-06,
+  "minimum_finger_N": 2.086685266829911,
+  "final_height_mm": 79.8814697265625,
+  "final_palm_N": 8.631825100767237,
+  "final_net_N": 2.1471594465759483e-07,
+  "tests": {
+    "weak": {
+      "peak_center_mm": 31.748324040355783,
+      "final_center_mm": 31.678945454545463,
+      "palm_N": 0.0,
+      "floor_N": 1.7658,
+      "grip": 0.55,
+      "mu": 0.68,
+      "release": false
+    },
+    "release": {
+      "peak_center_mm": 114.72190841360813,
+      "final_center_mm": 31.67894545454545,
+      "palm_N": 0.0,
+      "floor_N": 1.7658,
+      "grip": 1.0,
+      "mu": 0.68,
+      "release": true
+    },
+    "open": {
+      "peak_center_mm": 31.678945454545456,
+      "final_center_mm": 31.678945454545456,
+      "palm_N": 0.0,
+      "floor_N": 1.7658,
+      "grip": 0.0,
+      "mu": 0.68,
+      "release": false
+    },
+    "low_friction": {
+      "peak_center_mm": 45.943595966242306,
+      "final_center_mm": 31.678945454545456,
+      "palm_N": 0.0,
+      "floor_N": 1.7658,
+      "grip": 1.0,
+      "mu": 0.01,
+      "release": false
+    },
+    "standard": {
+      "peak_center_mm": 114.72190841360813,
+      "final_center_mm": 112.67167376324417,
+      "palm_N": 8.631825100767237,
+      "floor_N": 0.0,
+      "grip": 1.0,
+      "mu": 0.68,
+      "release": false
+    }
+  },
+  "half_step_final_displacement_mm": 0.04300563118951549
+}

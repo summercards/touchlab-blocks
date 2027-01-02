@@ -1,0 +1,58 @@
+{
+  "Pickup.mp4": {
+    "scene": "桌面取球 · 掌心包握",
+    "png_count": 181,
+    "unique_png": 181,
+    "duplicates": [],
+    "stream": {
+      "codec_name": "h264",
+      "width": 1268,
+      "height": 822,
+      "avg_frame_rate": "30/1",
+      "duration": "6.033333",
+      "nb_read_frames": "181"
+    }
+  },
+  "Pickup-Forces.mp4": {
+    "scene": "桌面取球 · 掌心包握",
+    "png_count": 181,
+    "unique_png": 181,
+    "duplicates": [],
+    "stream": {
+      "codec_name": "h264",
+      "width": 1268,
+      "height": 822,
+      "avg_frame_rate": "30/1",
+      "duration": "6.033333",
+      "nb_read_frames": "181"
+    }
+  },
+  "matched_geometry_frames": 181,
+  "fixed_camera": "Palm | Inspection",
+  "Pickup-Compare.mp4": {
+    "stream": {
+      "codec_name": "h264",
+      "width": 2536,
+      "height": 822,
+      "avg_frame_rate": "30/1",
+      "duration": "6.033333",
+      "nb_read_frames": "181"
+    }
+  },
+  "Pickup-Controls.mp4": {
+    "stream": {
+      "codec_name": "h264",
+      "width": 1592,
+      "height": 1164,
+      "duration": "6.033333",
+      "nb_read_frames": "181"
+    },
+    "controls": [
+      "clean",
+      "weak",
+      "slick",
+      "release"
+    ],
+    "identical_pre_release": true
+  }
+}

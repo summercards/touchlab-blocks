@@ -14,7 +14,10 @@ PRESETS=[
 SPECS=[('angle','掌心角度 °',0.,180.),('mass','球质量 kg',.08,.75),('grip','握力指令 N',0.,45.),
  ('mu','静摩擦系数',0.,1.3),('g','重力 m/s²',0.,15.),('stiffness','接触刚度 N/m',700.,2200.)]
 _runs={}
-def clear():_runs.clear()
+def clear():
+    _runs.clear()
+    from . import pickup_lab
+    pickup_lab.clear()
 def config(s):
     return Settings(**{k:float(np.clip(s['tg_'+k],lo,hi)) for k,_,lo,hi in SPECS},
                     gains=tuple(float(np.clip(s['tg_f%d'%i],0,1)) for i in range(5)))
@@ -41,6 +44,8 @@ def measure(run,r,name):
         drop=float(-1000*r['x']@run.up),speed=float(norm(r['v'])),status=status(run,r),contacts=hits)
 
 def shell(sim,run,r):
+    radius=getattr(run,'radius',g.R)
+    floor=getattr(run,'floor',g.FLOOR)
     surf=sim.surface
     d=surf.direction@r['spin'].T
     active=np.flatnonzero(r['normal']>0.)
@@ -50,12 +55,12 @@ def shell(sim,run,r):
     if len(active):
         n=-g.unit(r['fn'][active])
         radial=1.-d@n.T
-        depth=np.maximum(0,r['delta'][active])/g.R
+        depth=np.maximum(0,r['delta'][active])/radius
         spread=np.where(active>=15,.095,.038)+depth*.15
         patch=np.exp(-radial/spread)
         dent=(patch*depth).max(1)
         heat=np.clip(patch@r['normal'][active]/4.,0,1)
-        shear=patch@(r['ft'][active]/(.7*run.cfg.stiffness*g.R))
+        shear=patch@(r['ft'][active]/(.7*run.cfg.stiffness*radius))
         shear-=d*(shear*d).sum(1)[:,None]
         shear/=np.maximum(1,norm(shear)[:,None]/.14)
     # Restore volume on the uncompressed surface only.
@@ -64,14 +69,14 @@ def shell(sim,run,r):
     p=0.
     for _ in range(6):
         xyz=d*(1.-dent+free*p)[:,None]+shear
-        xyz+=(np.maximum(0.,(g.FLOOR-r['x']@run.up)/g.R-xyz@run.up))[:,None]*run.up
+        xyz+=(np.maximum(0.,(floor-r['x']@run.up)/radius-xyz@run.up))[:,None]*run.up
         err=c.volume(xyz,surf.faces)/target-1.
         if abs(err)<1.e-5:break
         p-=err/(3.*max(.25,free.mean()))
-    return ((xyz*g.R+r['x'])@run.rot.T*1000).astype('f'),heat,err
+    return ((xyz*radius+r['x'])@run.rot.T*1000).astype('f'),heat,err
 
 def hand_mesh(sim,run,r):
-    h=sim.top.bind.copy()*.001-g.CENTER
+    h=sim.top.bind.copy()*.001-getattr(run.model,'center',g.CENTER)
     model=run.model
     if not hasattr(model,'skin'):
         n=min(int(layers[0][9].min()) for layers in sim.layers)
@@ -102,10 +107,16 @@ def display(s,sim,cache):
             added=np.clip(r['normal'][:15].reshape(5,3).sum(1)/5.,0.,1.))
     return cache[1]
 def state(s):
+    if s.get('tl_pickup'):
+        from . import pickup_lab
+        return pickup_lab.state(s)
     from . import flow,fixed
     sim=c.solver(flow,fixed)
     return display(s,sim,solve(s,sim))
 def update(s,sim,roles):
+    if s.get('tl_pickup'):
+        from . import pickup_lab
+        return pickup_lab.update(s,sim,roles)
     from . import flow
     cache=solve(s,sim)
     data=display(s,sim,cache)

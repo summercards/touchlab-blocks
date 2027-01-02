@@ -38,7 +38,7 @@ def _arrow(cv,start,vector,color,k):
         cv.quad(base+flank-extra*direction,tip,base-flank-extra*direction,base,col)
 
 
-def _contacts(ctx,cv,items,o,k):
+def _contacts(ctx,cv,items,o,k,pickup=False):
     """Project only visible origins. A force parallel to the view has no arrow."""
     matrix=np.asarray(ctx.region_data.perspective_matrix,dtype=float)
     half=np.array([ctx.region.width,ctx.region.height])*.5
@@ -54,8 +54,13 @@ def _contacts(ctx,cv,items,o,k):
             jac=(matrix[:2,:3]-ndc[:,None]*matrix[3,:3])*half[:,None]/q[3]
             for key,color in [('fn',NORMAL),('ft',FRICTION)]:
                 _arrow(cv,xy,jac@hit[key]*7.,color,k)
-        if o.contacts:points.append((xy,hit['slip']))
-    for xy,slip in points:_mark(cv,xy,slip,k)
+        if o.contacts:points.append((xy,hit['slip'],pickup and hit.get('segment')==15))
+    for xy,slip,palm in points:
+        if palm:
+            cv.disk(xy,10*k,ov.INK)
+            cv.disk(xy,8.5*k,MINT)
+            cv.disk(xy,6.8*k,ov.INK)
+        _mark(cv,xy,slip,k)
 
 
 def legend(ctx,cv,data,k):
@@ -64,7 +69,9 @@ def legend(ctx,cv,data,k):
     width=ctx.region.width-left
     if width<360 or ctx.region.height<240:return
     compact=ctx.region.height<420 or width<610
-    height=204 if compact else 416
+    pickup='height' in info
+    extra=40 if pickup else 0
+    height=(204 if compact else 416)+extra
     k=min(k,(ctx.region.height-32)/height,max(.75,width/1000))
     x=left+14*k
     y=16*k
@@ -88,19 +95,28 @@ def legend(ctx,cv,data,k):
     label(0,51,info['status'],14,MINT if hits else SLIDE,110)
     label(126,51,'%.2f s'%info['time'],13,ov.SOFT)
     rule(64)
-    for i,(caption,value) in enumerate([
-            ('质量','%.3f kg'%info['mass']),('重力加速度','%.2f m/s²'%info['g']),
-            ('握力指令','%.2f N'%info['grip']),('静摩擦系数','%.2f'%info['mu']),
-            ('下坠距离','%.1f mm'%info['drop']),('球速','%.3f m/s'%info['speed'])]):
+    if pickup:
+        rows=[('掌心法向力','%.2f N'%info['palm']),('桌面支撑力','%.2f N'%info['floor']),
+              ('球底离桌','%.1f mm'%info['height']),('合手指令','%.0f%%'%(100*info['drive']))]
+    else:
+        rows=[]
+    rows.extend([('质量','%.3f kg'%info['mass']),('重力加速度','%.2f m/s²'%info['g'])])
+    if not pickup:rows.append(('握力指令','%.2f N'%info['grip']))
+    rows.append(('静摩擦系数','%.2f'%info['mu']))
+    if not pickup:rows.append(('下坠距离','%.1f mm'%info['drop']))
+    rows.append(('球速','%.3f m/s'%info['speed']))
+    for i,(caption,value) in enumerate(rows):
         dy=84+20*i
-        label(0,dy,caption,13,ov.SOFT)
-        label(95,dy,value,13,max_width=99)
+        palm=pickup and i==0 and info['palm']>0.
+        label(0,dy,caption,13,MINT if palm else ov.SOFT)
+        label(95,dy,value,13,MINT if palm else ov.WHITE,max_width=99)
     if compact:return
+    top-=extra*k
     rule(198)
     for i,(title,key,color) in enumerate([('法向力','normal',NORMAL),('摩擦力','friction',FRICTION)]):
         dy=220+22*i
         _arrow(cv,at(0,dy-5),np.array([19*k,0.]),color,k)
-        label(28,dy,title+'总量',13,color)
+        label(28,dy,('手部'+title) if pickup else (title+'总量'),13,color)
         label(122,dy,'%.2f N'%info[key],13,max_width=72)
     count=sum(bool(h['slip']) for h in hits)
     for dx,slip,text in [(5,False,'静接触  %d'%(len(hits)-count)),(112,True,'滑动  %d'%count)]:
@@ -127,7 +143,7 @@ def draw(ctx,o,roles,data):
     if o.bones and roles['hand'].visible_get(viewport=ctx.space_data):
         ov.skeleton(ctx,cv,roles['hand'],data,k)
     if (o.contacts or o.arrows) and roles['gel'].visible_get(viewport=ctx.space_data):
-        _contacts(ctx,cv,data['info']['contacts'],o,k)
+        _contacts(ctx,cv,data['info']['contacts'],o,k,'height' in data['info'])
     if o.legend:legend(ctx,cv,data,k)
     if o.arrows:
         m=np.asarray(ctx.region_data.perspective_matrix,dtype=float)
