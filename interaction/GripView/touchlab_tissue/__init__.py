@@ -1,4 +1,4 @@
-bl_info={'name':'TouchLab Tissue | 重力与抓握碰撞','author':'TouchLab','version':(1,26,0),'blender':(4,5,0),'category':'Physics','location':'3D View > N > Tissue','description':'掌中握压实时网格、指骨与受压热图，灰模揉压、果冻与流体'}
+bl_info={'name':'TouchLab Tissue | 重力与抓握碰撞','author':'TouchLab','version':(1,27,0),'blender':(4,5,0),'category':'Physics','location':'3D View > N > Tissue','description':'掌中握压实时网格、指骨与受压热图，灰模揉压、果冻与流体'}
 import bpy, sys
 import numpy as np
 from . import clay_cycle, dome, jelly_finish, squeeze, jelly_face, pair, strawberry

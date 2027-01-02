@@ -6,12 +6,12 @@ SPECS=[('angle','安装角度 °',0.,180.),('g','重力 m/s²',0.,13.),('mass','
  ('stiffness','组织刚度倍率',.8,1.25),('damping','阻尼倍率',.7,1.6),
  ('grip','合手倍率',0.,1.08),('friction','摩擦系数',0.,1.),
  ('amplitude','摇板振幅 m',0.,.016),('rate','频率 Hz',1.,4.),
- ('stroke','揉动或滑动半程 m',0.,.07),('offset','手掌退让 m',-.003,.09)]
+ ('stroke','揉动或滑动半程 m',0.,.07),('offset','手掌退让 m',-.003,.09),('seat','贴合深度 m',.00065,.00165),('wave_speed','轴向波速 m/s',.9,2.)]
 FIELDS=['相对原形位移 · 25 mm','相对速度 · 0.5 m/s','节点法向力 · 0.25 N']
 _runs={}
 def clear():_runs.clear()
 def config(s):
-    return m.Settings(int(s['tm_case']),**{k:float(np.clip(s['tm_'+k],lo,hi)) for k,_,lo,hi in SPECS})
+    return m.Settings(int(s['tm_case']),**{k:float(np.clip(s.get('tm_'+k,getattr(m.preset(int(s['tm_case'])),k)),lo,hi)) for k,_,lo,hi in SPECS})
 def support(run):
     if run.cfg.fruit:return np.empty((0,3)),[]
     ring=run.ring
@@ -48,11 +48,11 @@ def display(s,sim,cache):
     rot=run.axes.T
     xyz=(np.vstack((pts,run.board))+base)@rot*1000.
     bones=(np.concatenate((run.model.wrist[:,None],r['chain']),axis=1)+p)@rot*1000.
-    disp=m.norm(pts-run.rest)
+    disp=m.norm(pts-(run.equilibrium if cfg.fruit else run.rest))
     speed=m.norm(r['velocity'])
     load=np.zeros(run.N)
     load[r['i']]=r['normal']
-    heat=[disp/.025,speed/.50,load/.25][field]
+    heat=[disp/(.020 if cfg.fruit else .025),speed/.50,load/.25][field]
     contacts=[]
     for j in np.unique(r['j']):
         mask=r['j']==j
@@ -67,7 +67,7 @@ def display(s,sim,cache):
     elif contacts:status=('握压滑动' if cfg.index==21 else '轻触滑动') if cfg.fruit else m.TASK[cfg.task]
     err=m.volume(pts,run.faces)/run.V-1.
     info=dict(name='%02d  '%(cfg.index+1)+m.title(cfg.index),status=status,time=r['t'],contacts=contacts,
-        mass=cfg.mass,g=cfg.g,mounted=True,field=FIELDS[field],floor=0.,height=0.,
+        mass=cfg.mass,g=cfg.g,mounted=True,field='相对平衡形位移 · 20 mm' if field==0 and cfg.fruit else FIELDS[field],floor=0.,height=0.,
         center=xyz[:run.N].mean(0),normal=forces.sum(),friction=m.norm(r['ft']).sum(),palm=forces[5],
         speed=speed.max(),peak=disp.max()*1000.,anchor=disp[run.pin].max()*1000.,
         movement=(p[0] if cfg.fruit else base[1])*1000.,fruit=cfg.fruit)
@@ -82,6 +82,7 @@ def state(s):
 
 def update(s,sim,roles):
     from . import flow
+    if 'tm_seat' not in s:return
     cache=solve(s,sim)
     run=cache[0]
     data=display(s,sim,cache)
@@ -103,8 +104,8 @@ def update(s,sim,roles):
 def camera(cam,cfg):
     ax=m.orientation(cfg)
     if cfg.fruit:
-        look=Vector((670.,-650.,45.))
-        focus=Vector((-24.,-42.,0.))
+        look=Vector((900.,-243.,12.))
+        focus=Vector((-14.,-53.,0.))
         scale=560.
     else:
         look=Vector((900.,255.,80.))+Vector(ax[:,2])*315.
@@ -146,6 +147,7 @@ def build(ctx,idx):
         sleeve['palm620']='sleeve'
     else:hand.hide_viewport=hand.hide_render=True
     sim=c.solver(flow,fixed)
+    if 'tm_seat' not in s:return
     cache=solve(s,sim)
     run=cache[0]
     gel.name='香蕉 · 两端约束' if cfg.fruit else '半球与底板 · 共边'
@@ -188,6 +190,9 @@ class TL_OT_mount(bpy.types.Operator):
         return {'FINISHED'}
 
 def panel(l,s):
+    if 'tm_seat' not in s:
+        l.label(text='旧版网格，请新建 1.27 实验')
+        return
     monitor.panel(l,s)
     cfg=config(s)
     info=state(s)['info']
@@ -197,6 +202,7 @@ def panel(l,s):
     l.prop(s,'["tm_field"]',text='热图 0 位移 / 1 速度 / 2 法向力')
     for k,label,lo,hi in SPECS:
         if (cfg.fruit and k=='angle') or (k in ('rate','amplitude') and cfg.task not in (0,3,4)):continue
+        if k=='wave_speed' and not cfg.fruit:continue
         if k=='stroke' and cfg.task not in (2,4,5):continue
         if not cfg.task and k in ('grip','friction','offset'):continue
         l.prop(s,'["tm_'+k+'"]',text=label,slider=True)

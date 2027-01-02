@@ -31,7 +31,7 @@
         ]
       ],
       "unique_states": 106,
-      "mesh_sequence": "1dfdc8c141ee616a0b5c25656a2dfacb0ab538af46029e588ac64227a0c5d492"
+      "mesh_sequence": "163e1a3d9d551176bd0f2b7c4103922d8603ac819a648819f85bd26e0bb1bb56"
     },
     {
       "scene": "02  /  竖直 · 摇板",
@@ -64,7 +64,7 @@
         ]
       ],
       "unique_states": 106,
-      "mesh_sequence": "d4a43d0fefe86668194a9592e075ff949b23f65a4d0c21635e984848b557c601"
+      "mesh_sequence": "b525c9134729488e3c971f903858dfc0d102a75799c85fcfc191213658fc4bd8"
     },
     {
       "scene": "03  /  斜置 · 摇板",
@@ -97,7 +97,7 @@
         ]
       ],
       "unique_states": 106,
-      "mesh_sequence": "e1b367de1da44956dfeba08918fca971b63d53b08d974aa5b981d06ab28ba758"
+      "mesh_sequence": "8c4c44c61df0e5ecdc012d92bd459dfe95393d062758a02da25afde0d42ba5e2"
     },
     {
       "scene": "04  /  倒挂 · 摇板",
@@ -130,7 +130,7 @@
         ]
       ],
       "unique_states": 106,
-      "mesh_sequence": "75abb3475a227e7fa0c1aaf0d6270a90df48485c77ee82762e4236d76efd48b5"
+      "mesh_sequence": "42a4dded5c0c5cd42eb5ada936883a6a763d6515d9060067fff203898ccab23a"
     },
     {
       "scene": "05  /  平放 · 包握",
@@ -162,8 +162,8 @@
           1.0
         ]
       ],
-      "unique_states": 85,
-      "mesh_sequence": "5c68232109957cb67c2f30834fa65296a1acd4da590ff942989878ba8f200f7d"
+      "unique_states": 106,
+      "mesh_sequence": "97753db4f3731ff6b9124e341d492819174ce3a08121245060258cf13a4549bf"
     },
     {
       "scene": "06  /  竖直 · 包握",
@@ -195,8 +195,8 @@
           1.0
         ]
       ],
-      "unique_states": 77,
-      "mesh_sequence": "88af3355dbc133ba62aa74d0f81da0b8614eedbb8a6a9dd8e96849b5bf5efcf1"
+      "unique_states": 106,
+      "mesh_sequence": "0b67e78186a1a88672968b3ebceef74f47762d0ebdf695947430fe2120dc4cbf"
     },
     {
       "scene": "07  /  斜置 · 包握",
@@ -228,8 +228,8 @@
           1.0
         ]
       ],
-      "unique_states": 80,
-      "mesh_sequence": "8effef4860d3b915131cc0038c003b42e00ebb1bb030c379a415a3dc99a0de34"
+      "unique_states": 106,
+      "mesh_sequence": "28aaaa567e5cb7e1da7a8d5f836128e13516ec2a858d1704aca9a4ba8739f674"
     },
     {
       "scene": "08  /  倒挂 · 包握",
@@ -261,8 +261,8 @@
           1.0
         ]
       ],
-      "unique_states": 82,
-      "mesh_sequence": "9d0aa9dbef2ce4ba08b679af3d2ee6d2097fbf3ca17d8473b31fc82abf5205f5"
+      "unique_states": 106,
+      "mesh_sequence": "55418c9f57c0dfe1f4edeb73f6b4ef3b904a8edf275ee9fda64656b9e95b4770"
     },
     {
       "scene": "09  /  平放 · 重揉",
@@ -295,7 +295,7 @@
         ]
       ],
       "unique_states": 106,
-      "mesh_sequence": "219724f73a1d59fab83e659a785ef52cf7fb881ff4b391ad93d603e889e8e639"
+      "mesh_sequence": "5aee93ce4e7dac62e49f4cfa26c39084e85fed608783ed28ed7e8abee6b8329a"
     },
     {
       "scene": "10  /  竖直 · 重揉",
@@ -328,7 +328,7 @@
         ]
       ],
       "unique_states": 106,
-      "mesh_sequence": "a4f621cf70705e95499324f0d31ba33d2bbd8a057707c9861bbb65ee7c6ef173"
+      "mesh_sequence": "56aaa234e4c96b83b917cefecf1213098ba4e642dff1fc3b0bbd509a7c139ac1"
     },
     {
       "scene": "11  /  斜置 · 重揉",
@@ -361,7 +361,7 @@
         ]
       ],
       "unique_states": 106,
-      "mesh_sequence": "8392469eb0b1816004f3aec1e4216e1325aa75845fb09755fb5d5676d0d32c50"
+      "mesh_sequence": "114e69c24c32ec4d1a9f3c39065fb80446f2533680dd2e0704fe63656ac5332a"
     },
     {
       "scene": "12  /  倒挂 · 重揉",
@@ -394,7 +394,7 @@
         ]
       ],
       "unique_states": 106,
-      "mesh_sequence": "8d2eb557fa101f29f44f87155d65fbd5fac05f18b382293f7a04c256e888c4bf"
+      "mesh_sequence": "05f9104de7a39380ed188f06bdc73698cea46199ce30097e84ca36f7d115af96"
     },
     {
       "scene": "13  /  平放 · 握住摇板",
@@ -427,7 +427,7 @@
         ]
       ],
       "unique_states": 106,
-      "mesh_sequence": "b6e2962f03a974bf22df17d21aab5a9ea3e4b3eadf8d224b7e9983a02079c8b3"
+      "mesh_sequence": "ab00bc4093ed58ab1b790534634d58ac89bf8d7d6b659dceb46b5204f7671a5f"
     },
     {
       "scene": "14  /  竖直 · 握住摇板",
@@ -460,7 +460,7 @@
         ]
       ],
       "unique_states": 106,
-      "mesh_sequence": "341f6f83089a16767f4af980e8bf4d36d9ef86734762fb41558eeeace02a2741"
+      "mesh_sequence": "fbce55f99b4914e6d7c0292254c111cbd853c712805746beb9683acecf8e513d"
     },
     {
       "scene": "15  /  斜置 · 握住摇板",
@@ -493,7 +493,7 @@
         ]
       ],
       "unique_states": 106,
-      "mesh_sequence": "698f320ff69c21880e1ca1dd62e2056a8bf293e6113a2e0a21a7f793effc1288"
+      "mesh_sequence": "c23257fd0d268c94e155ff06dc3228e39a40564528ea65c7acd04e79dc9fbf5f"
     },
     {
       "scene": "16  /  倒挂 · 握住摇板",
@@ -526,7 +526,7 @@
         ]
       ],
       "unique_states": 106,
-      "mesh_sequence": "c9984caa11005afbca4830b481a28c7af1e312312fdc4b5484d9309e0cddfaf6"
+      "mesh_sequence": "64f2fe187d13e7d22d53f21f70157221d37bfb2e189f510c699b925148252e89"
     },
     {
       "scene": "17  /  平放 · 摇板重揉",
@@ -559,7 +559,7 @@
         ]
       ],
       "unique_states": 106,
-      "mesh_sequence": "1d544bbd2de8133b24d4aeab0741881c67c18d969b9c575476637e4eb9232e67"
+      "mesh_sequence": "3fa259dd6e195ac1e4398a394368cd7d3d70a6c83cc6bed46662d801a1174453"
     },
     {
       "scene": "18  /  竖直 · 摇板重揉",
@@ -592,7 +592,7 @@
         ]
       ],
       "unique_states": 106,
-      "mesh_sequence": "3e624ba466cdac71d382ab7d60d45ece6311d8732f791ff402935a468860db3b"
+      "mesh_sequence": "dfe021d02a4a81fd0cb97fb1c8f569d912dc1165c907ec74d3c31af850ed1d89"
     },
     {
       "scene": "19  /  斜置 · 摇板重揉",
@@ -625,7 +625,7 @@
         ]
       ],
       "unique_states": 106,
-      "mesh_sequence": "e1c23e6e4c1d6173088f0747cd539f9de81804b16c722683ca6740137ee54a5e"
+      "mesh_sequence": "3e4d363acd25d074d0d6a8019ef057c4a2936464e4cd75a764b1a54100800f13"
     },
     {
       "scene": "20  /  倒挂 · 摇板重揉",
@@ -658,7 +658,7 @@
         ]
       ],
       "unique_states": 106,
-      "mesh_sequence": "2a286c69f716ac64d64809b49734d92848eff8e430f02e46f16438b73b4a1b55"
+      "mesh_sequence": "d3d99e204b14d274f54746da097804653bc41e80fabefdb1052ee07530ee3e62"
     },
     {
       "scene": "21  /  香蕉 · 轻触滑动",
@@ -666,22 +666,22 @@
       "matches": true,
       "camera": [
         [
-          0.002487,
-          0.002563,
+          0.000931,
+          0.003448,
           -0.0,
-          0.167345
+          0.195775
         ],
         [
-          -0.00019,
-          0.000185,
-          0.005503,
-          0.003188
+          -6.8e-05,
+          1.8e-05,
+          0.005509,
+          2e-05
         ],
         [
-          -0.00029,
-          0.000281,
-          -1.9e-05,
-          -0.637746
+          -0.00039,
+          0.000105,
+          -5e-06,
+          -0.643392
         ],
         [
           0.0,
@@ -691,7 +691,7 @@
         ]
       ],
       "unique_states": 106,
-      "mesh_sequence": "4e7db6d147edb117b48de2a9d36ce6abeafd034d2f5c668bdc3f771bc13d2034"
+      "mesh_sequence": "271687d5852bdf561d6916925a61969ddb47ef2f289a07b4f0a955de0f938568"
     },
     {
       "scene": "22  /  香蕉 · 握压滑动",
@@ -699,22 +699,22 @@
       "matches": true,
       "camera": [
         [
-          0.002487,
-          0.002563,
+          0.000931,
+          0.003448,
           -0.0,
-          0.167345
+          0.195775
         ],
         [
-          -0.00019,
-          0.000185,
-          0.005503,
-          0.003188
+          -6.8e-05,
+          1.8e-05,
+          0.005509,
+          2e-05
         ],
         [
-          -0.00029,
-          0.000281,
-          -1.9e-05,
-          -0.637746
+          -0.00039,
+          0.000105,
+          -5e-06,
+          -0.643392
         ],
         [
           0.0,
@@ -724,7 +724,7 @@
         ]
       ],
       "unique_states": 106,
-      "mesh_sequence": "67c52467773cff8409f97298b497bbc9cfea02a17a68b0b556891da5df2d6dcd"
+      "mesh_sequence": "fe46e61af24feea0f3a862afd39c120a3ff0808a25b042f1cdf157f93349269e"
     }
   ],
   "videos": {
@@ -800,5 +800,6 @@
       "duration": "77.733333",
       "nb_read_frames": "2332"
     }
-  }
+  },
+  "build": "f8b6ad864cdbedc233045154995432a9eea9d36efc012f08ea2fe6b28ad35020"
 }

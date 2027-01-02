@@ -1,13 +1,17 @@
 """Actual fixed-camera View3D captures, with and without TouchLab diagnostics.
 
 blender --factory-startup -p 20 30 1536 940 --python-exit-code 1 -P film_mount.py -- sample
-Replace sample with all to capture clean and debug passes at 30 samples/s.
+Use -- all for all 22 scenes at 30 fps. Run non-overlapping sets in parallel
+using -- all 0 1 2 or -- cases 1 2 3 (one-based UI numbers).
+Use -- sample 20 21 to inspect both banana setups at frame 49.
+Optionally set TL_MOUNT_CACHE to an absolute path for both scripts.
 """
 import addon_utils
 import bpy
 import hashlib
 import json
 import numpy as np
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -16,15 +20,26 @@ import traceback
 import zipfile
 
 ROOT = Path(__file__).resolve().parent
-MODE = sys.argv[sys.argv.index('--')+1] if '--' in sys.argv else 'sample'
-OUT=ROOT / ('mount_sample' if MODE=='sample' else 'mount_frames')
+args=sys.argv[sys.argv.index('--')+1:] if '--' in sys.argv else []
+MODE=args[0] if args else 'sample'
+if MODE not in ('all','cases','sample'):
+    raise ValueError('Use -- all, -- cases or -- sample')
+CASES=[int(x)-int(MODE=='cases') for x in args[1:]]
+if not CASES:
+    CASES=[0,1,2,3,4,5,6,7,16,20,21] if MODE=='sample' else list(range(22))
+if len(set(CASES))!=len(CASES) or not all(0<=idx<22 for idx in CASES):
+    raise ValueError('Use distinct indices 0–21 for all/sample or scene numbers 1–22 for cases')
+CACHE=Path(os.environ.get('TL_MOUNT_CACHE') or (Path(os.environ.get('TEMP') or tempfile.gettempdir()) / 'touchlab-mount-127')).resolve()
+OUT=CACHE / ('mount_sample' if MODE=='sample' else 'mount_frames')
+print('CACHE',OUT,flush=True)
+BUILD=hashlib.sha256((ROOT/'Mounted.blend').read_bytes()).hexdigest()
 bpy.context.preferences.view.show_splash = False
 installation = tempfile.TemporaryDirectory()
 with zipfile.ZipFile(ROOT / 'touchlab_tissue.zip') as package:
     package.extractall(installation.name)
 sys.path.insert(0, installation.name)
 addon = addon_utils.enable('touchlab_tissue', default_set=True)
-assert addon and addon.bl_info['version'] == (1, 26, 0)
+assert addon and addon.bl_info['version'] == (1, 27, 0)
 assert installation.name in addon.__file__
 bpy.ops.wm.open_mainfile(filepath=str(ROOT / 'Mounted.blend'))
 
@@ -80,15 +95,15 @@ def sequence():
             captures['img']=(w,h,None)
     handler=bpy.types.SpaceView3D.draw_handler_add(drawn,(), 'WINDOW','POST_PIXEL')
     try:
-        cases=list(range(22)) if MODE=='all' else [0,1,2,3,4,5,6,7,16,20,21]
-        if len(sys.argv)>sys.argv.index('--')+2:cases=list(map(int,sys.argv[sys.argv.index('--')+2:]))
-        for idx in cases:
+        for idx in CASES:
             scene=win.scene=next(s for s in bpy.data.scenes if s['tm_case']==idx)
             assert scene.frame_end==106 and scene.render.fps==30
             meshes=sorted((o for o in scene.objects if o.get('palm620') in ('hand','gel')),key=lambda o:o.name)
             assert len(meshes)==2
             folder=OUT/f'{idx:02d}'
             folder.mkdir(exist_ok=True,parents=True)
+            receipt=folder/'capture.json'
+            receipt.write_text('{"matched": false}')
             proj=None
             for debug in [False,True]:
                 take='debug' if debug else 'clean'
@@ -122,11 +137,14 @@ def sequence():
                     hashes.append(geometry_signature(meshes))
                     target=folder/(take+'.png' if MODE=='sample' else f'{take}{frame:03d}.png')
                     with bpy.context.temp_override(window=win,area=area):
-                        assert bpy.ops.screen.screenshot_area(filepath=str(target))=={'FINISHED'}
+                        status=bpy.ops.screen.screenshot_area(filepath=str(target))
+                    if status!={'FINISHED'} or not target.is_file():
+                        raise RuntimeError(f'Capture failed for {target}')
                 if debug:assert hashes==clean
                 else:clean=hashes
                 print('DONE',idx,take,len(hashes),w,h,flush=True)
-            (folder/'capture.json').write_text(json.dumps(dict(scene=scene.name,projection=proj,matched=True,mesh_hashes=hashes)))
+            receipt.write_text(json.dumps(dict(scene=scene.name,projection=proj,matched=True,
+                                               mesh_hashes=hashes,build=BUILD,version=addon.bl_info['version'])))
             lab.clear()
     finally:
         bpy.types.SpaceView3D.draw_handler_remove(handler,'WINDOW')
