@@ -129,7 +129,11 @@ def check_vessel():
         step(s, 145)
         m = np.array(obj["film"].matrix_world)
         center = m[:3, :3] @ points(obj["film"]).mean(0) + m[:3, 3]
-        np.testing.assert_allclose(center[:2], [120., -40.], atol=.1)
+        # The bowl follows its transform exactly. Moving water can lag.
+        np.testing.assert_allclose(m[:3, 3], [120., -40., 10.], atol=1e-4)
+        assert np.linalg.norm(center[:2]-[120.,-40.]) < 10.
+        moved = liquid(s)
+        assert np.linalg.norm(moved.slosh) > 0. and np.max(abs(moved.h-start)) > .1
         bowl.rotation_euler.y = math.radians(-40.)
         for frame in range(146, 157):
             step(s, frame)
@@ -176,11 +180,14 @@ def check_manual():
         op("record")
     step(s, 1)
     op("reset")
+    expected_ml = 0.
     for f in range(2, 29):
         step(s, f)
+        tube = flow.roles(s)["tube"]
+        expected_ml += tube["rate"] * tube["pressure"] * s.render.fps_base / s.render.fps
     v = liquid(s)
     before = v.h.copy()
-    assert v.total > 10000.
+    assert expected_ml > 0 and abs(v.total/1000.-expected_ml)<1.e-6, (expected_ml,v.total)
     with tempfile.TemporaryDirectory() as td:
         filename = str(Path(td) / "record.blend")
         bpy.ops.wm.save_as_mainfile(filepath=filename, copy=True, relative_remap=False)

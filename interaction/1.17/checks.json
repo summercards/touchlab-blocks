@@ -1,0 +1,296 @@
+{
+  "blender": "4.5.0",
+  "addon": [
+    1,
+    17,
+    0
+  ],
+  "sourceSHA256": "00c8d1c0afc621000d2331e82a6d53eb8236fb1f013deceb35f968dc7cf09fd4",
+  "projectSHA256": "9b0d80634fc7240c147049ed83e5570563b79549826f72dec4c860c508a67583",
+  "pluginSHA256": "de2fef25add299a96a3266f414e9587a892e7689e03d3c5dd4c37da213702e51",
+  "materialSource": "Q弹果冻_控件修复与优化_v010.blend",
+  "scenes": [
+    {
+      "name": "01  左右挤压与中缝注奶",
+      "balls": 2,
+      "fps": 24,
+      "durationFrames": 264,
+      "checks": [
+        1,
+        2,
+        3
+      ]
+    },
+    {
+      "name": "02  握紧揉动",
+      "balls": 1,
+      "fps": 24,
+      "durationFrames": 144,
+      "checks": [
+        1,
+        2,
+        3
+      ]
+    },
+    {
+      "name": "03  横戳",
+      "balls": 1,
+      "fps": 24,
+      "durationFrames": 72,
+      "checks": [
+        1,
+        2,
+        3
+      ]
+    },
+    {
+      "name": "04  重拍",
+      "balls": 1,
+      "fps": 24,
+      "durationFrames": 96,
+      "checks": [
+        1,
+        2,
+        3
+      ]
+    },
+    {
+      "name": "05  清水",
+      "balls": 1,
+      "fps": 24,
+      "durationFrames": 108,
+      "checks": [
+        1,
+        2,
+        3
+      ]
+    },
+    {
+      "name": "06  牛奶",
+      "balls": 1,
+      "fps": 24,
+      "durationFrames": 108,
+      "checks": [
+        1,
+        2,
+        3
+      ]
+    },
+    {
+      "name": "07  蜂蜜",
+      "balls": 1,
+      "fps": 24,
+      "durationFrames": 108,
+      "checks": [
+        1,
+        2,
+        3
+      ]
+    }
+  ],
+  "physicalChecks": {
+    "reference": "Press.blend + 1.16",
+    "pairFrames": [
+      1,
+      38,
+      117,
+      165,
+      244
+    ],
+    "matchingWorldVertexCount": 496640,
+    "maxPositionErrorMM": 0.0,
+    "meshAndStatisticsMatch": true,
+    "topZMM": [
+      138.88946533203125,
+      147.8140869140625,
+      147.74642944335938,
+      147.70443725585938,
+      140.02577209472656
+    ]
+  },
+  "files": {
+    "__init__.py": {
+      "sameAs116": false,
+      "sha256": "9aa263b1d2d9c6b05dfc36df4d35c69534c8477bf48376f933c249fcbed741cc"
+    },
+    "dome.py": {
+      "sameAs116": true,
+      "sha256": "616379036a9542d45e143624d9ea4033a1e858d4309db74fca7e0842c8f5593a"
+    },
+    "dome_water.py": {
+      "sameAs116": true,
+      "sha256": "8777f5741aba511031df35c07f151657eb0c761d36dcce55b282dcc6c37a85f9"
+    },
+    "grasp.py": {
+      "sameAs116": true,
+      "sha256": "22f0976ef81c988a24c208ce502c33197edf087a69da5aa083c2c098335f4725"
+    },
+    "ground.py": {
+      "sameAs116": true,
+      "sha256": "05f68981aaf80ceaea3bc16505750f8b09ed1fc3d983c359fccd10f7a61a4d13"
+    },
+    "handbridge.py": {
+      "sameAs116": true,
+      "sha256": "d2ad228d35e7b83069bcc7eacd7ede1d83e612901e1dd7a51ce4f55f17b875ac"
+    },
+    "jelly_bridge.py": {
+      "sameAs116": true,
+      "sha256": "84054e4a8ab3e1bd4e4548c230f44719818e3c61375b76d1b19556feed556348"
+    },
+    "jelly_face.py": {
+      "sameAs116": false,
+      "sha256": "0cb9cf751d051ef068f91851a266541f6c218e35ffb0fc90c193df0ffcae149f"
+    },
+    "jelly_finish.py": {
+      "sameAs116": false,
+      "sha256": "e122f246f00112f9fbbd340e79f36ed452fd74c4bd4fdedb7e0e54018bd5df96"
+    },
+    "jelly_surface_solver.py": {
+      "sameAs116": true,
+      "sha256": "1481ee62a4a4be200d0a667d24e66710bd669a98ac8133b76ceb362cb25f50a7"
+    },
+    "milk.py": {
+      "sameAs116": true,
+      "sha256": "59bc5538e8ff6a24d48e2906f1ea5f86c9ea4d8601a299bcfa72f2e4538bd5ce"
+    },
+    "pair.py": {
+      "sameAs116": true,
+      "sha256": "0285f6e5a20eff0e77b16778f21b56776c9539c955a2af9f0e61158be5aff531"
+    },
+    "pair_legacy.py": {
+      "sameAs116": true,
+      "sha256": "abbf844aefc985f2247ee4d8024e8a39f7ba7522accb4bc7aa89c84da0d43ce5"
+    },
+    "press_hands.py": {
+      "sameAs116": true,
+      "sha256": "5b0c3bef72e5489df0a0cb80405fef5f9fcbeadaf8bd7e75026eaf70766032a9"
+    },
+    "slide.py": {
+      "sameAs116": true,
+      "sha256": "87033781c25fa04c20630d70f4fa0d42745e305ea6322d30e4a7eb2af07acfdf"
+    },
+    "squeeze.py": {
+      "sameAs116": true,
+      "sha256": "32293c09772b638d8ffb10dffcea4fbcaf15edeacb52cfab46c3db765d57bc35"
+    },
+    "strawberry.py": {
+      "sameAs116": false,
+      "sha256": "521567937bc4e14471ee51dadda1107da23ebaf48d93fdbc1c9e5d40f5293bf4"
+    },
+    "tissue_solver.py": {
+      "sameAs116": true,
+      "sha256": "9a3d5d1060ddd32c31f22e321fee447f47cdcde434653d2a6942e00ce6c112cf"
+    },
+    "touchlab_fixed.py": {
+      "sameAs116": true,
+      "sha256": "743b08d51d841a96fd3123d64c935cc764ef7691cd51f4ae9e519325a4214f91"
+    },
+    "touchlab_flow_ball.py": {
+      "sameAs116": true,
+      "sha256": "cb2695b11f4224a872d5e604a7e40b68312c30afcfedf264c22690f88d080a8a"
+    }
+  },
+  "shaderGraphsMatch": [
+    "草莓果冻_透光凝胶",
+    "桃粉腮红",
+    "奶白色高光",
+    "可可色眼睛"
+  ],
+  "registrationAndCleanup": true,
+  "balls": 8,
+  "singleSceneCheck": {
+    "02  握紧揉动": {
+      "frames": [
+        1,
+        36,
+        72,
+        108,
+        144
+      ],
+      "match": true,
+      "sampledBallVertices": 248320,
+      "roles": [
+        "ball",
+        "hand"
+      ]
+    },
+    "03  横戳": {
+      "frames": [
+        1,
+        18,
+        36,
+        54,
+        72
+      ],
+      "match": true,
+      "sampledBallVertices": 248320,
+      "roles": [
+        "ball",
+        "hand"
+      ]
+    },
+    "04  重拍": {
+      "frames": [
+        1,
+        24,
+        48,
+        72,
+        96
+      ],
+      "match": true,
+      "sampledBallVertices": 248320,
+      "roles": [
+        "ball",
+        "hand"
+      ]
+    },
+    "05  清水": {
+      "frames": [
+        1,
+        27,
+        54,
+        81,
+        108
+      ],
+      "match": true,
+      "sampledBallVertices": 248320,
+      "roles": [
+        "ball",
+        "film",
+        "hand"
+      ]
+    },
+    "06  牛奶": {
+      "frames": [
+        1,
+        27,
+        54,
+        81,
+        108
+      ],
+      "match": true,
+      "sampledBallVertices": 248320,
+      "roles": [
+        "ball",
+        "film",
+        "hand"
+      ]
+    },
+    "07  蜂蜜": {
+      "frames": [
+        1,
+        27,
+        54,
+        81,
+        108
+      ],
+      "match": true,
+      "sampledBallVertices": 248320,
+      "roles": [
+        "ball",
+        "film",
+        "hand"
+      ]
+    }
+  }
+}

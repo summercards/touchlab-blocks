@@ -1,5 +1,5 @@
 bl_info = {
-    'name':'TouchLab Fixed | 固定表面贴合', 'author':'TouchLab', 'version':(2,5,0),
+    'name':'TouchLab Fixed | 固定表面贴合', 'author':'TouchLab', 'version':(2,5,1),
     'blender':(4,5,0), 'category':'Animation', 'location':'3D View > N > TouchLab',
     'description':'拖动手或物体，香蕉抓握、波浪板、软垫与水面即时响应。可独立新建场景，支持关键帧与动画渲染。',
 }
@@ -493,6 +493,7 @@ _RIG_PARAMS = {
     'peel_gap': (.07, .06, 1.2, '果皮间隙 mm'),
 }
 _HAND_PARAMS = {
+    'finger_force': (1., 0., 1., '软垫施力，0 仅保留防穿透，1 使用软垫全部让位能力'),
     'curl': (.93, 0., 1.8, '整体弯曲'),
     'spread': (0., -1., 1., '张开'),
     'grip': (1., 0., 1., '握紧'),
@@ -673,7 +674,7 @@ def frame_view(sp,loc):
 
 def signature(s,o=None):
     o=o or objects(s);skin=o[SKIN];r=o[RIG]
-    x=[s.frame_current_final,*skin.location,*skin.rotation_euler,skin['curl'],skin['spread'],skin['grip'],s['TL_enabled']]
+    x=[s.frame_current_final,*skin.location,*skin.rotation_euler,skin['curl'],skin['spread'],skin['grip'],skin['finger_force'],s['TL_enabled']]
     for k in CTRL:x.extend((skin[k],skin[k+'0'],skin[k+'1'],skin[k+'2']))
     for k in ('pad_fit','peel_gap','gap','softness','depth','recovery','viscosity','waves'):x.append(r[k])
     for key in NAMES:
@@ -741,13 +742,29 @@ class Live:
         gap=float(rig['gap']);deform=float(rig['softness']);depth_max=float(rig['depth'])
         drag=float(rig['viscosity']);wave_amp=float(rig['waves']);curl=float(skin['curl'])
         if not timer:self.tail_end=now+max(1.36,7.*rig['recovery'])
+        force=min(1.,max(0.,float(skin['finger_force'])))
+        depth_max*=force
+        deform*=force
         # Pre-project the palm if the user's pose goes below the solid surface.
         lift=0.;pp=(self.grip_palm if st==0 else self.palm)@basis.T+origin
+        stamps=[]
         if enabled:
             use=pp[:,2] < (72.,64.,47.)[st]*sc[2]+gap
             if use.any():
-                q=pp[use];lift=max(0.,gap-float(np.min(q[:,2]-height(q[:,0],q[:,1]))));origin[2]+=lift
-        poses=[];stamps=[];touches=[];gaps=[];delay=0.;speed_left=0.
+                q=pp[use]
+                deficit=gap+height(*q[:,:2].T)-q[:,2]
+                lift=max(0.,float(deficit.max()))
+                if st==1 and lift>0. and depth_max>0. and deform>0.:
+                    # Let the cushion take the palm load first. Evaluate its
+                    # actual bounded footprint before moving the entire hand.
+                    x,y=q[int(deficit.argmax()),:2]/sc[:2]
+                    if (x/SA)**2+(y/SB)**2<1.:
+                        stamps.append((x,y,min(depth_max,lift*deform/sc[2])))
+                        trial=Pressure(dt,.1)
+                        trial.update(stamps)
+                        lift=max(0.,float((deficit-trial.sample(*(q[:,:2]/sc[:2]).T)*sc[2]).max()))
+                origin[2]+=lift
+        poses=[];touches=[];gaps=[];delay=0.;speed_left=0.
         def distance(p,a,yaw,surface):
             q=finger_xyz(p,origin,basis,-a,yaw)
             ds=q[:,2]-surface(q[:,0],q[:,1]);k=int(ds.argmin());return float(ds[k]),q[k]
@@ -814,6 +831,10 @@ class Live:
             self.busy_tail=float(np.max(np.abs(pad.depth-old)))>.0007
             if np.max(np.abs(pad.depth))>.001:
                 h=world_height(pad.height)
+                # Include the final multi-contact rim in the palm clearance.
+                gaps_palm=pp[:,2]+lift-h(*pp[:,:2].T)
+                adjust=max(0.,gap-float(gaps_palm.min()))
+                lift+=adjust;origin[2]+=adjust
                 for i,(a,yaw) in enumerate(poses):
                     a,d,vtx=fit(i,a,yaw,h,gap);poses[i]=(a,yaw);gaps[i]=d
                 pts=self.base[0];z=-pad.sample(pts[:,0],pts[:,1])*self.masks[0]
@@ -1315,7 +1336,7 @@ class TLF_OT_key(_Bound,bpy.types.Operator):
     def execute(self,context):
         s=context.scene;ob=objects(s)[SKIN]
         for k in ('location','rotation_euler'):ob.keyframe_insert(data_path=k,frame=s.frame_current,group='Wrist')
-        for k in ('grip','curl','spread',*CTRL,*(n+str(i) for n in CTRL for i in range(3))):
+        for k in ('grip','finger_force','curl','spread',*CTRL,*(n+str(i) for n in CTRL for i in range(3))):
             ob.keyframe_insert(data_path='["'+k+'"]',frame=s.frame_current,group='Fingers')
         self.report({'INFO'},'已记录第 %d 帧的手势输入'%s.frame_current);return {'FINISHED'}
 
@@ -1350,6 +1371,10 @@ class TLF_PT_panel(bpy.types.Panel):
             box.prop(r,'["peel_gap"]',text='果皮间隙 mm',slider=True)
             if on:box.label(text='贴合指节   %d / 14'%_live.bands)
         box=l.box();box.label(text='手势输入');box.prop(w,'["curl"]',text='整体弯曲',slider=True);box.prop(w,'["spread"]',text='张开',slider=True)
+        if 'finger_force' in w:
+            box.prop(w,'["finger_force"]',text='软垫施力',slider=True)
+            if _live and _live.station==1 and on:
+                box.label(text=f'下陷 {_live.dent:.2f} mm   掌移 {_live.lift:.2f} mm')
         for n,k in zip(LABELS,CTRL):box.prop(w,'["'+k+'"]',text=n,slider=True)
         row=l.row();row.scale_y=1.3;row.operator('touchlab_fixed.key',icon='KEY_HLT')
         if _live:

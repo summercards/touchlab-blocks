@@ -1,4 +1,6 @@
-# TouchLab Fixed 2.5.0
+# TouchLab Fixed 2.5.1
+
+软垫工位新增「软垫施力」滑条，旧工程默认 1。降到 0 时保留防穿透，调高时让软垫优先承受掌压，行程用尽再抬掌。支持记录手势和关键帧，香蕉、波浪板和水盘沿用各自的接触规则。
 
 安装 [touchlab_fixed.py](touchlab_fixed.py)，在 Blender 4.5 的 3D 视图按 **N → TouchLab**。
 
